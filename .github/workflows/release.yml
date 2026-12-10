@@ -35,6 +35,10 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Sync Shaderc dependencies
+        working-directory: platforms/android/app/src/main/cpp/3rdparty/shaderc
+        run: python3 utils/git-sync-deps
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
