@@ -39,21 +39,22 @@ object MenuSfx {
 
     /** UI events a sound binds to. [fileName] is the base name to use when importing a custom pack
      *  (case- and extension-insensitive); [defaultRes] is the bundled fallback clip. */
-    enum class Event(val fileName: String, val defaultRes: Int, val altRes: Int = 0) {
-        NAV("nav", R.raw.sfx_nav_a, R.raw.sfx_nav_b), // alternates two soft ticks as the highlight moves
-        SELECT("select", R.raw.sfx_click),       // confirm / launch a game: a short click
-        SUBMENU("submenu", R.raw.sfx_submenu),   // open a settings menu / sub-screen
-        MENU_OPEN("menu", R.raw.sfx_menu),       // open the in-game pause menu
-        BACK("back", R.raw.sfx_back),
-        TOGGLE_ON("toggle_on", R.raw.sfx_toggle_on),
-        TOGGLE_OFF("toggle_off", R.raw.sfx_toggle_off),
-        RESET("reset", R.raw.sfx_reset),
-        SLIDER("slider", R.raw.sfx_nav_a, R.raw.sfx_nav_b), // shares the alternating nav ticks
-        SLEEP("sleep", R.raw.sfx_sleep),         // DS-lid-style chime when the device sleeps
-        WAKE("wake", R.raw.sfx_wake),            // chime when waking back to the app
-        POPUP_OPEN("popup_open", R.raw.sfx_popup_open),   // a dialog/popup appears (hardcore confirm, info)
-        POPUP_CLOSE("popup_close", R.raw.sfx_popup_close), // ...and dismisses
-        PAGE("page", R.raw.sfx_click),           // the same click as Online Icons turns a page
+    enum class Event(val fileName: String, val defaultRes: Int = 0, val altRes: Int = 0) {
+        // Bundled defaults are optional; custom clips imported by the user still load normally.
+        NAV("nav"),
+        SELECT("select"),
+        SUBMENU("submenu"),
+        MENU_OPEN("menu"),
+        BACK("back"),
+        TOGGLE_ON("toggle_on"),
+        TOGGLE_OFF("toggle_off"),
+        RESET("reset"),
+        SLIDER("slider"),
+        SLEEP("sleep"),
+        WAKE("wake"),
+        POPUP_OPEN("popup_open"),
+        POPUP_CLOSE("popup_close"),
+        PAGE("page"),
     }
 
     /** On by default — the bundled sounds give the launcher its "personality" out of the box. */
@@ -191,7 +192,8 @@ object MenuSfx {
             runCatching {
                 val custom = clipFile(context, ev)
                 val id = if (custom.length() > 0L) sp.load(custom.absolutePath, 1)
-                         else sp.load(context, ev.defaultRes, 1)
+                         else if (ev.defaultRes != 0) sp.load(context, ev.defaultRes, 1)
+                         else 0
                 if (id != 0) sampleIds[ev] = id
                 // Second (alternating) sample: bundled-only. A custom "nav" import overrides the
                 // primary tick and alternates against this bundled hover tick.
