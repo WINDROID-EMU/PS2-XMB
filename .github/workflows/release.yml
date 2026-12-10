@@ -98,7 +98,20 @@ jobs:
 
       - name: Build Github Release APK
         working-directory: platforms/android
-        run: ./gradlew assembleGithubRelease --no-daemon --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew assembleGithubRelease --no-daemon --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Summarize build errors
+        if: failure()
+        shell: bash
+        run: |
+          [ -f build.log ] || exit 0
+          # Publica as linhas relevantes como anotações do job (visíveis na página do run e na API).
+          grep -nE "FAILED|What went wrong|error:|Error:|ERROR|CMake Error|fatal error|undefined reference|Execution failed|Could not|No space left" build.log \
+            | head -n 25 | cut -c1-900 | while IFS= read -r line; do echo "::error::${line}"; done
+          echo "::error::TAIL: $(tail -n 25 build.log | cut -c1-300 | tr '\n' '|')"
 
       - name: Upload build logs on failure
         if: failure()
