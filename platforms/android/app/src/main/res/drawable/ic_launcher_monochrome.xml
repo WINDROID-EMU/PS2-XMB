@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Themed-icon layer: the same console silhouette as the full-colour icon, flat white with the
+  artwork's alpha. A launcher keeps only this layer's alpha and paints it in the theme colour, so
+  it must be transparent wherever the console is not. Same 1024px frame as the foreground, so the
+  two line up when a launcher switches between them.
+-->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:antialias="true"
+    android:gravity="fill"
+    android:src="@drawable/ps2_console_icon_mono" />

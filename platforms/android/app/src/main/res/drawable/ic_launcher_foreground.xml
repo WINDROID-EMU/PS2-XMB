@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Launcher foreground: the PS2 console artwork supplied for the app icon. Unlike the old
+  savetowerforeground (an opaque square that needed an 18% inset to survive the mask), this art
+  is on a transparent canvas with its own margins: ps2_console_icon.png is 1024px with the
+  console filling about 62% of it, which is inside the adaptive icon's 66% safe zone. So no inset
+  here — a second one would shrink it twice.
+-->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:antialias="true"
+    android:dither="true"
+    android:gravity="fill"
+    android:src="@drawable/ps2_console_icon" />

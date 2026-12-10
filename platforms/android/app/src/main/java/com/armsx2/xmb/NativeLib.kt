@@ -1,0 +1,961 @@
+package com.armsx2.xmb
+
+import android.content.Context
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.view.Surface
+import com.armsx2.config.ConfigStore
+import com.armsx2.config.Settings
+import com.armsx2.runtime.MainActivityRuntime
+import kr.co.iefriends.pcsx2.NativeApp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import kotlin.math.abs
+
+/**
+ * Bridge between the XMB frontend (ported from DuckStation) and ARMSX2's PS2 core (NativeApp / libemucore).
+ */
+object NativeLib {
+    private var initialized = false
+    private var appContext: Context? = null
+    private var dataRootDir: File? = null
+    private var surfaceCreatedOnce = false
+    private var currentBootPath: String = ""
+    private var fastForwardEnabled = false
+    private var turboEnabled = false
+    private var cheatsEnabled = false
+    private val scannedSerials = mutableSetOf<String>()
+
+    // Button indices (matching XMB frontend / ControllerLayout / InputMapping)
+    const val BTN_SELECT = 0
+    const val BTN_L3 = 1
+    const val BTN_R3 = 2
+    const val BTN_START = 3
+    const val BTN_UP = 4
+    const val BTN_RIGHT = 5
+    const val BTN_DOWN = 6
+    const val BTN_LEFT = 7
+    const val BTN_L2 = 8
+    const val BTN_R2 = 9
+    const val BTN_L1 = 10
+    const val BTN_R1 = 11
+    const val BTN_TRIANGLE = 12
+    const val BTN_CIRCLE = 13
+    const val BTN_CROSS = 14
+    const val BTN_SQUARE = 15
+    const val BTN_ANALOG = 16
+
+    // Axis indices
+    const val AXIS_LEFT_X = 0
+    const val AXIS_LEFT_Y = 1
+    const val AXIS_RIGHT_X = 2
+    const val AXIS_RIGHT_Y = 3
+
+    // Renderer indices (PS2: Auto, Vulkan, OpenGL ES, Software)
+    const val RENDERER_AUTO = 0
+    const val RENDERER_VULKAN = 1
+    const val RENDERER_OPENGL_ES = 2
+    const val RENDERER_SOFTWARE = 3
+
+    // Audio backend indices
+    const val AUDIO_AAUDIO = 0
+    const val AUDIO_SDL = 1
+    const val AUDIO_NULL = 2
+
+    private val PS2_GAME_EXTENSIONS = setOf("iso", "chd", "cso", "bin", "gz", "m3u", "elf")
+    private const val OPENPS2BIOS_FILENAME = "OpenPS2BIOS-0.7.bin"
+    private const val CHEATS_BASE_URL =
+        "https://raw.githubusercontent.com/xs1l3n7x/pcsx2_cheats_collection/main/cheats/"
+
+    fun attachContext(context: Context) {
+        val app = context.applicationContext
+        appContext = app
+        try {
+            MainActivityRuntime.prefs = app.getSharedPreferences("ARMSX2", Context.MODE_PRIVATE)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun applyConfigSettings(settings: Settings) {
+        if (NativeApp.hasNoNativeBinary) return
+        when (settings.output.renderer.lowercase(Locale.ROOT)) {
+            "vulkan" -> NativeApp.renderVulkan()
+            "opengl" -> NativeApp.renderOpenGL()
+            "software" -> NativeApp.renderSoftware()
+            else -> NativeApp.renderAuto()
+        }
+        NativeApp.renderUpscalemultiplier(settings.output.upscaleFloat)
+        val biosFile = resolveActiveBiosFilename()
+        if (biosFile.isNotEmpty()) {
+            NativeApp.setSetting("Filenames", "BIOS", "String", biosFile)
+        }
+        settings.applyTo()
+    }
+
+    fun nativeInitialize(dataDir: String): Boolean {
+        if (NativeApp.hasNoNativeBinary) return false
+        val root = File(dataDir)
+        if (!root.exists()) root.mkdirs()
+        dataRootDir = root
+
+        val biosDir = File(root, "bios")
+        if (!biosDir.exists()) biosDir.mkdirs()
+        val coversDir = File(root, "covers")
+        if (!coversDir.exists()) coversDir.mkdirs()
+        val texturesDir = File(root, "textures")
+        if (!texturesDir.exists()) texturesDir.mkdirs()
+
+        if (!initialized) {
+            appContext?.let {
+                extractAssetsResourcesIfNeeded(it, root)
+                extractOpenPs2BiosIfNeeded(it, biosDir)
+            }
+            NativeApp.initialize(root.absolutePath, biosDir.absolutePath, Build.VERSION.SDK_INT)
+            initialized = true
+        }
+        return true
+    }
+
+    private fun extractAssetsResourcesIfNeeded(context: Context, root: File) {
+        val marker = File(root, "resources/.xmb_res_extracted")
+        if (marker.exists()) return
+        try {
+            copyAssetDir(context, "resources", File(root, "resources"))
+            marker.parentFile?.mkdirs()
+            marker.writeText("1")
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun extractOpenPs2BiosIfNeeded(context: Context, biosDir: File) {
+        val dest = File(biosDir, OPENPS2BIOS_FILENAME)
+        if (dest.exists() && dest.length() > 0L) return
+        try {
+            context.assets.open("bios/$OPENPS2BIOS_FILENAME").use { input ->
+                FileOutputStream(dest).use { out ->
+                    input.copyTo(out)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun resolveActiveBiosFilename(): String {
+        val ctx = appContext ?: return OPENPS2BIOS_FILENAME
+        val p = PrefsHelper.prefs(ctx)
+        val biosMode = p.getInt(PrefsHelper.KEY_BIOS_MODE, 2)
+        val selected = p.getString(PrefsHelper.KEY_BIOS_NAME, null).orEmpty()
+        val biosDir = File(dataRootDir ?: ctx.filesDir, "bios")
+
+        return when (biosMode) {
+            2 -> OPENPS2BIOS_FILENAME
+            1 -> if (selected.isNotEmpty() && File(biosDir, selected).exists()) selected else ""
+            else -> {
+                if (selected.isNotEmpty() && File(biosDir, selected).exists()) {
+                    selected
+                } else {
+                    val external = biosDir.listFiles()?.firstOrNull {
+                        it.isFile && it.name != OPENPS2BIOS_FILENAME &&
+                            (it.extension.equals("bin", true) || it.extension.equals("rom", true))
+                    }
+                    external?.name ?: OPENPS2BIOS_FILENAME
+                }
+            }
+        }
+    }
+
+    private fun copyAssetDir(context: Context, assetPath: String, destDir: File) {
+        val list = context.assets.list(assetPath) ?: return
+        if (list.isEmpty()) {
+            destDir.parentFile?.mkdirs()
+            context.assets.open(assetPath).use { input ->
+                FileOutputStream(destDir).use { out ->
+                    input.copyTo(out)
+                }
+            }
+        } else {
+            if (!destDir.exists()) destDir.mkdirs()
+            for (child in list) {
+                copyAssetDir(context, "$assetPath/$child", File(destDir, child))
+            }
+        }
+    }
+
+    fun nativeSetSurface(surface: Surface?, width: Int, height: Int) {
+        if (NativeApp.hasNoNativeBinary) return
+        if (surface == null) {
+            if (surfaceCreatedOnce) {
+                NativeApp.onNativeSurfaceDestroyed()
+                surfaceCreatedOnce = false
+            }
+        } else {
+            if (!surfaceCreatedOnce) {
+                NativeApp.onNativeSurfaceCreated()
+                surfaceCreatedOnce = true
+            }
+            NativeApp.onNativeSurfaceChanged(surface, width, height)
+        }
+    }
+
+    fun nativeBootFile(path: String): Boolean {
+        if (NativeApp.hasNoNativeBinary) return false
+        currentBootPath = path
+        val serial = try {
+            val f = File(path)
+            if (f.exists()) {
+                val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+                NativeApp.getGameSerialFromFd(pfd.detachFd())
+            } else null
+        } catch (_: Throwable) { null }
+        try {
+            applyConfigSettings(ConfigStore.resolveForGame(serial))
+        } catch (_: Throwable) {
+        }
+        Thread({
+            NativeApp.runVMThread(path)
+        }, "ARMSX2-VM").start()
+        startAutoCheatSyncForBoot()
+        return true
+    }
+
+    fun nativeBootBIOS(): Boolean {
+        if (NativeApp.hasNoNativeBinary) return false
+        currentBootPath = ""
+        try {
+            applyConfigSettings(ConfigStore.loadGlobal())
+        } catch (_: Throwable) {
+        }
+        Thread({
+            NativeApp.runVMThread("")
+        }, "ARMSX2-VM").start()
+        return true
+    }
+
+    fun nativeStopEmulation() {
+        if (NativeApp.hasNoNativeBinary) return
+        if (NativeApp.hasActiveVM()) {
+            NativeApp.shutdown()
+        }
+    }
+
+    fun nativePause(paused: Boolean) {
+        if (NativeApp.hasNoNativeBinary) return
+        if (paused) NativeApp.pause() else NativeApp.resume()
+    }
+
+    fun nativeShutdown() {
+        nativeStopEmulation()
+    }
+
+    fun nativeReset() {
+        if (NativeApp.hasNoNativeBinary) return
+        val path = currentBootPath
+        NativeApp.shutdown()
+        Thread({
+            Thread.sleep(200)
+            NativeApp.runVMThread(path)
+        }, "ARMSX2-VM-Reset").start()
+    }
+
+    // Netplay / RemotePlay stubs (ARMSX2 uses RemotePlay, not DuckStation netplay)
+    fun nativeNetplayStartHost(port: Int, inputDelay: Int): Boolean = false
+    fun nativeNetplayStartHostWithId(port: Int, inputDelay: Int, sessionId: Int): Boolean = false
+    fun nativeNetplayJoinHost(endpoint: String, bindPort: Int, inputDelay: Int): Boolean = false
+    fun nativeNetplayJoinHostWithId(endpoint: String, bindPort: Int, inputDelay: Int, sessionId: Int): Boolean = false
+    fun nativeNetplayGetSessionId(): Int = 0
+    fun nativeNetplayAnnounceLan(endpoint: String) {}
+    fun nativeNetplayDiscoverLanHost(): String = ""
+    fun nativeNetplayPump() {}
+    fun nativeNetplayTryAdmit(): Boolean = false
+    fun nativeNetplayAdvance() {}
+    fun nativeNetplayGetStatus(): String = ""
+    fun nativeNetplayLeave() {}
+
+    fun nativeSetControllerButton(index: Int, button: Int, pressed: Boolean) {
+        if (NativeApp.hasNoNativeBinary) return
+        val ps2Key = when (button) {
+            BTN_UP -> 19
+            BTN_RIGHT -> 22
+            BTN_DOWN -> 20
+            BTN_LEFT -> 21
+            BTN_TRIANGLE -> 100
+            BTN_CIRCLE -> 97
+            BTN_CROSS -> 96
+            BTN_SQUARE -> 99
+            BTN_SELECT -> 109
+            BTN_START -> 108
+            BTN_L1 -> 102
+            BTN_L2 -> 104
+            BTN_R1 -> 103
+            BTN_R2 -> 105
+            BTN_L3 -> 106
+            BTN_R3 -> 107
+            BTN_ANALOG -> 200
+            else -> return
+        }
+        NativeApp.setPadButtonForPort(index, ps2Key, if (pressed) 32767 else 0, pressed)
+    }
+
+    fun nativeSetControllerAxis(index: Int, axis: Int, value: Float) {
+        if (NativeApp.hasNoNativeBinary) return
+        val mag = (abs(value).coerceIn(0f, 1f) * 32767f).toInt()
+        when (axis) {
+            AXIS_LEFT_X -> {
+                if (value < -0.05f) {
+                    NativeApp.setPadButtonForPort(index, 111, 0, false)
+                    NativeApp.setPadButtonForPort(index, 113, mag, true)
+                } else if (value > 0.05f) {
+                    NativeApp.setPadButtonForPort(index, 113, 0, false)
+                    NativeApp.setPadButtonForPort(index, 111, mag, true)
+                } else {
+                    NativeApp.setPadButtonForPort(index, 113, 0, false)
+                    NativeApp.setPadButtonForPort(index, 111, 0, false)
+                }
+            }
+            AXIS_LEFT_Y -> {
+                if (value < -0.05f) {
+                    NativeApp.setPadButtonForPort(index, 112, 0, false)
+                    NativeApp.setPadButtonForPort(index, 110, mag, true)
+                } else if (value > 0.05f) {
+                    NativeApp.setPadButtonForPort(index, 110, 0, false)
+                    NativeApp.setPadButtonForPort(index, 112, mag, true)
+                } else {
+                    NativeApp.setPadButtonForPort(index, 110, 0, false)
+                    NativeApp.setPadButtonForPort(index, 112, 0, false)
+                }
+            }
+            AXIS_RIGHT_X -> {
+                if (value < -0.05f) {
+                    NativeApp.setPadButtonForPort(index, 121, 0, false)
+                    NativeApp.setPadButtonForPort(index, 123, mag, true)
+                } else if (value > 0.05f) {
+                    NativeApp.setPadButtonForPort(index, 123, 0, false)
+                    NativeApp.setPadButtonForPort(index, 121, mag, true)
+                } else {
+                    NativeApp.setPadButtonForPort(index, 123, 0, false)
+                    NativeApp.setPadButtonForPort(index, 121, 0, false)
+                }
+            }
+            AXIS_RIGHT_Y -> {
+                if (value < -0.05f) {
+                    NativeApp.setPadButtonForPort(index, 122, 0, false)
+                    NativeApp.setPadButtonForPort(index, 120, mag, true)
+                } else if (value > 0.05f) {
+                    NativeApp.setPadButtonForPort(index, 120, 0, false)
+                    NativeApp.setPadButtonForPort(index, 122, mag, true)
+                } else {
+                    NativeApp.setPadButtonForPort(index, 120, 0, false)
+                    NativeApp.setPadButtonForPort(index, 122, 0, false)
+                }
+            }
+        }
+    }
+
+    fun nativeSetAudioBackend(backend: Int) {
+        if (NativeApp.hasNoNativeBinary) return
+        val mod = when (backend) {
+            AUDIO_AAUDIO -> "Oboe"
+            AUDIO_SDL -> "Cubeb"
+            AUDIO_NULL -> "Null"
+            else -> "Oboe"
+        }
+        NativeApp.setSetting("SPU2/Output", "OutputModule", "String", mod)
+        NativeApp.commitSettings()
+    }
+
+    fun nativeSetRenderer(renderer: Int) {
+        if (NativeApp.hasNoNativeBinary) return
+        when (renderer) {
+            RENDERER_AUTO -> NativeApp.renderAuto()
+            RENDERER_VULKAN -> NativeApp.renderVulkan()
+            RENDERER_OPENGL_ES -> NativeApp.renderOpenGL()
+            RENDERER_SOFTWARE -> NativeApp.renderSoftware()
+            else -> NativeApp.renderAuto()
+        }
+    }
+
+    fun nativeSaveState(slot: Int) {
+        if (NativeApp.hasNoNativeBinary) return
+        NativeApp.saveStateToSlot(slot)
+    }
+
+    fun nativeLoadState(slot: Int) {
+        if (NativeApp.hasNoNativeBinary) return
+        NativeApp.loadStateFromSlot(slot)
+    }
+
+    fun nativeUndoLoadState() {
+        // Not directly exposed on PS2 NativeApp
+    }
+
+    fun nativeSetFastForward(enabled: Boolean) {
+        fastForwardEnabled = enabled
+        if (NativeApp.hasNoNativeBinary) return
+        NativeApp.setSetting("EmuCore/GS", "FrameLimitEnable", "Bool", (!enabled).toString())
+        NativeApp.commitSettings()
+    }
+
+    fun nativeIsFastForwardEnabled(): Boolean = fastForwardEnabled
+
+    fun nativeSaveScreenshot() {
+        if (NativeApp.hasNoNativeBinary) return
+        val snapsDir = File(dataRootDir ?: return, "snaps").apply { mkdirs() }
+        val file = File(snapsDir, "snap_${System.currentTimeMillis()}.png")
+        NativeApp.saveScreenshot(file.absolutePath)
+    }
+
+    fun nativeSwitchDisc(next: Boolean) {
+        // Multi-disc switching via file picker is supported via NativeApp.changeDisc(path)
+    }
+
+    fun nativeToggleFullscreenPauseMenu() {}
+
+    fun nativeApplyGraphicsSettings(
+        resolutionScale: Int,
+        textureFilterIndex: Int,
+        pgxp: Boolean,
+        widescreenHack: Boolean,
+        aspectRatioIndex: Int,
+        trueColor: Boolean,
+        showFps: Boolean,
+        showSpeed: Boolean,
+        msaaMode: Int,
+        downsampleMode: Int
+    ) {
+        if (NativeApp.hasNoNativeBinary) return
+        NativeApp.renderUpscalemultiplier(resolutionScale.toFloat())
+        NativeApp.setAspectRatio(aspectRatioIndex)
+        NativeApp.setSetting("EmuCore", "EnableWideScreenPatches", "Bool", widescreenHack.toString())
+        NativeApp.setSetting("EmuCore/GS", "filter", "Int", textureFilterIndex.toString())
+        NativeApp.setSetting("EmuCore/GS", "OsdShowFPS", "Bool", showFps.toString())
+        NativeApp.setSetting("EmuCore/GS", "OsdShowSpeed", "Bool", showSpeed.toString())
+        NativeApp.setSetting("EmuCore/GS", "UserHacks_HalfPixelOffset", "Int", downsampleMode.toString())
+        NativeApp.commitSettings()
+    }
+
+    fun applyPs2AdvancedSettings(
+        eeCycleRate: Int,
+        eeCycleSkip: Int,
+        instantVu1: Boolean,
+        mipmap: Int,
+        tvShader: Int
+    ) {
+        if (NativeApp.hasNoNativeBinary) return
+        NativeApp.speedhackEecyclerate(eeCycleRate)
+        NativeApp.speedhackEecycleskip(eeCycleSkip)
+        NativeApp.setInstantVU1(instantVu1)
+        NativeApp.renderMipmap(mipmap)
+        NativeApp.renderTvShader(tvShader)
+    }
+
+    fun nativeApplyAudioSettings(volume: Int, muted: Boolean) {
+        if (NativeApp.hasNoNativeBinary) return
+        val effVol = if (muted) 0 else volume.coerceIn(0, 100)
+        NativeApp.setSetting("SPU2/Output", "FinalVolume", "Int", effVol.toString())
+        NativeApp.commitSettings()
+    }
+
+    fun nativeApplySystemSettings(fastBoot: Boolean, analogController: Boolean, biosMode: Int) {
+        if (NativeApp.hasNoNativeBinary) return
+        NativeApp.setSetting("EmuCore", "EnableFastBoot", "Bool", fastBoot.toString())
+        val biosFile = resolveActiveBiosFilename()
+        if (biosFile.isNotEmpty()) {
+            NativeApp.setSetting("Filenames", "BIOS", "String", biosFile)
+        }
+        NativeApp.commitSettings()
+    }
+
+    fun nativeSetTurbo(enabled: Boolean) {
+        turboEnabled = enabled
+        nativeSetFastForward(enabled)
+    }
+
+    fun nativeToggleCheatsMenu() {}
+    fun nativeIsCheatsEnabled(): Boolean {
+        val ctx = appContext ?: return cheatsEnabled
+        return PrefsHelper.prefs(ctx).getBoolean("cheats_master_enabled", cheatsEnabled)
+    }
+
+    fun nativeSetCheatsEnabled(enabled: Boolean) {
+        cheatsEnabled = enabled
+        appContext?.let {
+            PrefsHelper.prefs(it).edit().putBoolean("cheats_master_enabled", enabled).apply()
+        }
+        if (!NativeApp.hasNoNativeBinary) {
+            NativeApp.setSetting("EmuCore", "EnableCheats", "Bool", enabled.toString())
+            NativeApp.commitSettings()
+            NativeApp.reloadPatches()
+        }
+    }
+
+    data class PnachCheat(
+        val name: String,
+        val description: String
+    )
+
+    private fun getCheatsDir(): File {
+        val dir = File(dataRootDir ?: appContext?.filesDir ?: File("/data/local/tmp"), "cheats")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun getCurrentGameCrc(): String {
+        if (NativeApp.hasNoNativeBinary) return ""
+        return try {
+            NativeApp.getGameCRC().orEmpty().trim().uppercase(Locale.ROOT)
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    fun downloadCheatsForCrc(crcRaw: String): Boolean {
+        val crc = crcRaw.trim().uppercase(Locale.ROOT)
+        if (crc.isEmpty() || crc == "00000000") return false
+        val cheatsDir = getCheatsDir()
+        val destFile = File(cheatsDir, "$crc.pnach")
+        if (destFile.exists() && destFile.length() > 0L) return true
+
+        val urlStr = "$CHEATS_BASE_URL$crc.pnach"
+        return try {
+            val conn = URL(urlStr).openConnection() as HttpURLConnection
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            conn.instanceFollowRedirects = true
+            if (conn.responseCode in 200..299) {
+                val bytes = conn.inputStream.use { it.readBytes() }
+                if (bytes.isNotEmpty()) {
+                    destFile.writeBytes(bytes)
+                    true
+                } else false
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun parsePnachCheats(file: File): List<PnachCheat> {
+        if (!file.exists()) return emptyList()
+        val ordered = LinkedHashMap<String, String>()
+        var currentSection: String? = null
+        try {
+            file.forEachLine { rawLine ->
+                val line = rawLine.trim()
+                if (line.startsWith("[") && line.endsWith("]") && line.length > 2) {
+                    currentSection = line.substring(1, line.length - 1).trim()
+                    if (!ordered.containsKey(currentSection)) {
+                        ordered[currentSection!!] = ""
+                    }
+                } else if (currentSection != null && line.startsWith("description=", ignoreCase = true)) {
+                    val desc = line.substringAfter('=').trim()
+                    if (ordered[currentSection].isNullOrEmpty() && desc.isNotEmpty()) {
+                        ordered[currentSection!!] = desc
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return ordered.entries.map { PnachCheat(it.key, it.value) }
+    }
+
+    private fun getEnabledCheatSet(crc: String): MutableSet<String> {
+        val ctx = appContext ?: return mutableSetOf()
+        return PrefsHelper.prefs(ctx)
+            .getStringSet("cheats_enabled_$crc", emptySet())
+            ?.toMutableSet() ?: mutableSetOf()
+    }
+
+    private fun saveEnabledCheatSet(crc: String, enabled: Set<String>) {
+        val ctx = appContext ?: return
+        PrefsHelper.prefs(ctx).edit().putStringSet("cheats_enabled_$crc", enabled.toSet()).apply()
+    }
+
+    private fun applyEnabledCheatsToCore(crc: String) {
+        if (NativeApp.hasNoNativeBinary) return
+        val file = File(getCheatsDir(), "$crc.pnach")
+        val cheats = parsePnachCheats(file)
+        if (cheats.isEmpty()) return
+        val allNames = cheats.map { it.name }.toTypedArray()
+        val enabledSet = getEnabledCheatSet(crc)
+        val enabledNames = allNames.filter { enabledSet.contains(it) }.toTypedArray()
+        val serial = try {
+            NativeApp.getPauseGameSerial().orEmpty().ifEmpty { NativeApp.getGameSerial().orEmpty() }
+        } catch (_: Throwable) { "" }
+        NativeApp.setEnabledPatches(true, allNames, enabledNames, serial)
+        NativeApp.reloadPatches()
+    }
+
+    private fun startAutoCheatSyncForBoot() {
+        Thread({
+            var crc = ""
+            for (i in 0 until 20) {
+                Thread.sleep(400)
+                crc = getCurrentGameCrc()
+                if (crc.isNotEmpty() && crc != "00000000") break
+            }
+            if (crc.isEmpty() || crc == "00000000") return@Thread
+            val downloaded = downloadCheatsForCrc(crc)
+            if (downloaded) {
+                applyEnabledCheatsToCore(crc)
+            }
+        }, "ARMSX2-AutoCheats").start()
+    }
+
+    fun nativeGetCheatList(): Array<String> {
+        val crc = getCurrentGameCrc()
+        if (crc.isEmpty() || crc == "00000000") return emptyArray()
+        val file = File(getCheatsDir(), "$crc.pnach")
+        val cheats = parsePnachCheats(file)
+        if (cheats.isEmpty()) return emptyArray()
+        val enabledSet = getEnabledCheatSet(crc)
+        return cheats.map { c ->
+            val en = if (enabledSet.contains(c.name)) "1" else "0"
+            "${c.name}\t${c.name}\tCheats ($crc)\t${c.description}\t$en\t0\t"
+        }.toTypedArray()
+    }
+
+    fun nativeSetCheatEnabled(name: String, enabled: Boolean, optionValue: Int) {
+        val crc = getCurrentGameCrc()
+        if (crc.isEmpty() || crc == "00000000") return
+        val enabledSet = getEnabledCheatSet(crc)
+        if (enabled) enabledSet.add(name) else enabledSet.remove(name)
+        saveEnabledCheatSet(crc, enabledSet)
+        applyEnabledCheatsToCore(crc)
+    }
+
+    fun nativeApplyConsoleSettings(
+        regionIndex: Int,
+        cpuModeIndex: Int,
+        memcard1Type: Int,
+        memcard2Type: Int
+    ) {
+        // PS2 console settings are applied via setSetting / commitSettings
+    }
+
+    private fun gameCacheFile(): File? =
+        (dataRootDir ?: appContext?.filesDir)?.let { File(it, "xmb_game_cache.json") }
+
+    private fun loadGameCache(): org.json.JSONObject {
+        val f = gameCacheFile() ?: return org.json.JSONObject()
+        if (!f.isFile) return org.json.JSONObject()
+        return try {
+            org.json.JSONObject(f.readText())
+        } catch (_: Throwable) {
+            org.json.JSONObject()
+        }
+    }
+
+    private fun saveGameCache(cache: org.json.JSONObject) {
+        val f = gameCacheFile() ?: return
+        try {
+            f.writeText(cache.toString())
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun nativeScanGames(dirs: Array<String>, invalidateCache: Boolean): Array<String> {
+        val results = mutableListOf<String>()
+        val coversDir = File(nativeGetCoversDir())
+        val seenPaths = HashSet<String>()
+        val cache = loadGameCache()
+        var cacheDirty = false
+
+        for (dirPath in dirs) {
+            val dir = File(dirPath)
+            if (!dir.exists() || !dir.isDirectory) continue
+            dir.walkTopDown().maxDepth(4).forEach { file ->
+                if (!file.isFile) return@forEach
+                val ext = file.extension.lowercase(Locale.ROOT)
+                if (!PS2_GAME_EXTENSIONS.contains(ext)) return@forEach
+                val absPath = file.absolutePath
+                if (!seenPaths.add(absPath)) return@forEach
+
+                val fileLen = file.length()
+                val fileMtime = file.lastModified()
+                val cached = cache.optJSONObject(absPath)?.takeIf {
+                    it.optLong("size", -1L) == fileLen &&
+                        it.optLong("mtime", -1L) == fileMtime &&
+                        it.optString("title").isNotEmpty()
+                }
+
+                var serial = if (!invalidateCache && cached != null) cached.optString("serial") else ""
+                var title = if (!invalidateCache && cached != null) cached.optString("title") else ""
+                var region = if (!invalidateCache && cached != null) cached.optString("region") else ""
+
+                if (title.isEmpty() || serial.isEmpty()) {
+                    if (serial.isEmpty()) {
+                        try {
+                            val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                            serial = NativeApp.getGameSerialFromFd(pfd.detachFd()) ?: ""
+                        } catch (_: Throwable) {
+                        }
+                    }
+
+                    val titleInfo = try {
+                        NativeApp.getGameTitle(absPath).orEmpty()
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    val titleParts = titleInfo.split('|')
+                    if (serial.isEmpty() && titleParts.size >= 2) {
+                        serial = titleParts[1].trim()
+                    }
+                    val probedTitle = titleParts.firstOrNull()?.trim().orEmpty()
+                    if (probedTitle.isNotEmpty()) {
+                        title = probedTitle
+                    } else if (cached != null && cached.optString("title").isNotEmpty()) {
+                        title = cached.optString("title")
+                        if (serial.isEmpty()) serial = cached.optString("serial")
+                    }
+                }
+
+                if (region.isEmpty()) {
+                    region = if (serial.isNotEmpty()) {
+                        try {
+                            NativeApp.getRegionForSerial(serial).orEmpty().ifEmpty { "Other" }
+                        } catch (_: Throwable) {
+                            "Other"
+                        }
+                    } else {
+                        "Other"
+                    }
+                }
+
+                if (title.isNotEmpty()) {
+                    val prevTitle = cached?.optString("title").orEmpty()
+                    val prevSerial = cached?.optString("serial").orEmpty()
+                    if (cached == null || prevTitle != title || prevSerial != serial) {
+                        cache.put(absPath, org.json.JSONObject().apply {
+                            put("size", fileLen)
+                            put("mtime", fileMtime)
+                            put("title", title)
+                            put("serial", serial)
+                            put("region", region)
+                        })
+                        cacheDirty = true
+                    }
+                } else {
+                    title = file.nameWithoutExtension
+                }
+
+                val coverPath = if (serial.isNotEmpty()) {
+                    val png = File(coversDir, "$serial.png")
+                    val jpg = File(coversDir, "$serial.jpg")
+                    when {
+                        png.exists() -> png.absolutePath
+                        jpg.exists() -> jpg.absolutePath
+                        else -> ""
+                    }
+                } else ""
+
+                if (serial.isNotEmpty()) {
+                    scannedSerials.add(serial)
+                }
+
+                // Format expected by MainActivity.parseGameEntries:
+                // title \t serial \t region \t path \t fileSizeBytes \t coverPath
+                results.add("$title\t$serial\t$region\t$absPath\t$fileLen\t$coverPath")
+            }
+        }
+        if (cacheDirty) {
+            saveGameCache(cache)
+        }
+        return results.toTypedArray()
+    }
+
+    fun nativeGetCoversDir(): String {
+        val dir = File(dataRootDir ?: appContext?.filesDir ?: File("/data/local/tmp"), "covers")
+        if (!dir.exists()) dir.mkdirs()
+        return dir.absolutePath
+    }
+
+    fun nativeDownloadCovers(urls: Array<String>, useSerial: Boolean): String {
+        if (urls.isEmpty() || scannedSerials.isEmpty()) return "ok\t0"
+        var downloaded = 0
+        for (serial in scannedSerials.toList()) {
+            for (tpl in urls) {
+                if (downloadCoverForSerial(serial, tpl) != null) {
+                    downloaded++
+                    break
+                }
+            }
+        }
+        return "ok\t$downloaded"
+    }
+
+    fun downloadCoverForSerial(serial: String, urlTemplate: String): String? {
+        if (serial.isEmpty() || serial == "UNKNOWN") return null
+        val coversDir = File(nativeGetCoversDir())
+        val existingJpg = File(coversDir, "$serial.jpg")
+        if (existingJpg.exists() && existingJpg.length() > 0) return existingJpg.absolutePath
+        val existingPng = File(coversDir, "$serial.png")
+        if (existingPng.exists() && existingPng.length() > 0) return existingPng.absolutePath
+
+        val urlStr = urlTemplate
+            .replace("\${serial}", serial)
+            .replace("%serial%", serial)
+        val ext = if (urlStr.substringBefore('?').endsWith(".png", ignoreCase = true)) "png" else "jpg"
+        val outFile = File(coversDir, "$serial.$ext")
+        return try {
+            val conn = URL(urlStr).openConnection() as HttpURLConnection
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            conn.instanceFollowRedirects = true
+            if (conn.responseCode in 200..299) {
+                conn.inputStream.use { input ->
+                    FileOutputStream(outFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                if (outFile.length() > 0) outFile.absolutePath else {
+                    outFile.delete()
+                    null
+                }
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun nativeApplyTextureSettings(
+        enableReplacements: Boolean,
+        enableVramWriteReplacements: Boolean,
+        preloadTextures: Boolean,
+        dumpTextures: Boolean,
+        dumpVramWrites: Boolean,
+        enableTextureCache: Boolean,
+        texturesDir: String
+    ) {
+        if (NativeApp.hasNoNativeBinary) return
+        NativeApp.setSetting("EmuCore/GS", "LoadTextureReplacements", "Bool", enableReplacements.toString())
+        NativeApp.setSetting("EmuCore/GS", "PrecacheTextureReplacements", "Bool", preloadTextures.toString())
+        NativeApp.setSetting("EmuCore/GS", "DumpReplaceableTextures", "Bool", dumpTextures.toString())
+        NativeApp.commitSettings()
+    }
+
+    fun nativeGetTexturesDir(): String {
+        val dir = File(dataRootDir ?: appContext?.filesDir ?: File("/data/local/tmp"), "textures")
+        if (!dir.exists()) dir.mkdirs()
+        return dir.absolutePath
+    }
+
+    fun nativeApplyDebugSettings(enabled: Boolean, logPath: String) {}
+    fun nativeDebugLog(tag: String, message: String) {
+        if (!NativeApp.hasNoNativeBinary) {
+            NativeApp.emulog("[$tag] $message")
+        }
+    }
+
+    fun nativeApplyAchievementSettings(
+        enabled: Boolean,
+        hardcoreMode: Boolean,
+        notifications: Boolean,
+        leaderboardNotifications: Boolean,
+        soundEffects: Boolean
+    ) {
+        if (NativeApp.hasNoNativeBinary) return
+        NativeApp.setAchievementsOption("Enabled", enabled)
+        NativeApp.setHardcoreMode(hardcoreMode)
+        NativeApp.setAchievementsOption("Notifications", notifications)
+        NativeApp.setAchievementsOption("LeaderboardTracker", leaderboardNotifications)
+        NativeApp.setAchievementsOption("SoundEffects", soundEffects)
+    }
+
+    fun nativeAchievementsLogin(username: String, password: String) {
+        if (NativeApp.hasNoNativeBinary) return
+        Thread {
+            NativeApp.loginAchievements(username, password)
+        }.start()
+    }
+
+    fun nativeAchievementsLogout() {
+        if (NativeApp.hasNoNativeBinary) return
+        NativeApp.logoutAchievements()
+    }
+
+    fun nativeGetAchievementsState(): Array<String> {
+        if (NativeApp.hasNoNativeBinary) return emptyArray()
+        val jsonStr = try {
+            NativeApp.getAchievementsJSON()
+        } catch (_: Throwable) {
+            ""
+        }
+        if (jsonStr.isNullOrEmpty()) return emptyArray()
+        return try {
+            val obj = JSONObject(jsonStr)
+            val loggedIn = if (obj.optBoolean("loggedIn", false)) "1" else "0"
+            val user = obj.optString("username", "")
+            val points = obj.optInt("points", 0).toString()
+            arrayOf(
+                if (obj.optBoolean("enabled", false)) "1" else "0",
+                if (obj.optBoolean("hardcore", false)) "1" else "0",
+                loggedIn,
+                user,
+                points,
+                "0", "0", "0", "0", "0", "0", "0", "0", "0",
+                if (user.isNotEmpty()) "1" else "0"
+            )
+        } catch (_: Throwable) {
+            emptyArray()
+        }
+    }
+
+    fun nativeGetAchievementsList(): Array<String> {
+        if (NativeApp.hasNoNativeBinary) return emptyArray()
+        val jsonStr = try {
+            NativeApp.getAchievementsJSON()
+        } catch (_: Throwable) {
+            ""
+        }
+        if (jsonStr.isNullOrEmpty()) return emptyArray()
+        return try {
+            val obj = JSONObject(jsonStr)
+            val arr = obj.optJSONArray("achievements") ?: JSONArray()
+            val out = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val a = arr.optJSONObject(i) ?: continue
+                val id = a.optInt("id", 0)
+                val title = a.optString("title", "")
+                val desc = a.optString("description", "")
+                val pts = a.optInt("points", 0)
+                val unlocked = if (a.optBoolean("unlocked", false)) "1" else "0"
+                val badge = a.optString("badgeUrl", "")
+                out.add("$id\t$title\t$desc\t$pts\t$unlocked\t$badge")
+            }
+            out.toTypedArray()
+        } catch (_: Throwable) {
+            emptyArray()
+        }
+    }
+
+    fun nativeRefreshAchievementsProgress(): Boolean = false
+    fun nativeGetGameAchievements(gameId: Int, gameHash: String): Array<String> = emptyArray()
+    fun nativePollAchievementNotifications(): Array<String> = emptyArray()
+
+    fun nativeGetRunningGameInfo(): Array<String> {
+        if (NativeApp.hasNoNativeBinary) return emptyArray()
+        val serial = NativeApp.getPauseGameSerial().orEmpty().ifEmpty { NativeApp.getGameSerial().orEmpty() }
+        val title = NativeApp.getPauseGameTitle().orEmpty().ifEmpty {
+            NativeApp.getGameTitle(currentBootPath).orEmpty().substringBefore('|').trim()
+        }
+        return arrayOf(serial, title)
+    }
+
+    fun nativeGetGameSettings(serial: String): Array<String> = emptyArray()
+    fun nativeSetGameSetting(serial: String, section: String, key: String, value: String): Boolean {
+        if (NativeApp.hasNoNativeBinary) return false
+        NativeApp.setSetting(section, key, "String", value)
+        NativeApp.commitSettings()
+        return true
+    }
+
+    fun nativeClearGameSettings(serial: String): Boolean = true
+}
