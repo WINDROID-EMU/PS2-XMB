@@ -135,8 +135,9 @@ object RaLibrary {
 
     private fun pathsAndSerials(games: List<GameInfo>): List<Pair<String, String>> = games.mapNotNull { g ->
         val serial = g.serial?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        val path = hashPath(g) ?: return@mapNotNull null
-        path to serial
+        // A cached hash is sufficient for a later sync. Do not discard the game merely because
+        // its SAF URI cannot currently be converted/probed; hashAndCache is skipped for a blank path.
+        (hashPath(g) ?: "") to serial
     }
 
     /** The disc hashed for [game]. For a playlist, its first disc: RetroAchievements knows a game
@@ -242,7 +243,9 @@ object RaLibrary {
             onProgress(index, games.size)
             if (serial.isEmpty()) return@forEachIndexed
             // Hashing reads the disc, so remember it per serial — the image does not change.
-            val hash = cachedHash(serial) ?: hashAndCache(serial, path) ?: return@forEachIndexed
+            val hash = cachedHash(serial)
+                ?: path.takeIf { it.isNotBlank() }?.let { hashAndCache(serial, it) }
+                ?: return@forEachIndexed
             val gameId = catalog.hashToGame[hash] ?: return@forEachIndexed
             rememberGameId(serial, gameId)
             val total = catalog.gameToTotal[gameId] ?: return@forEachIndexed
@@ -291,10 +294,11 @@ object RaLibrary {
                 if (id == 0) continue
                 val total = g.optInt("NumAchievements", g.optInt("numAchievements", 0))
                 gameToTotal[id] = total
-                val hashes = g.optJSONArray("Hashes") ?: g.optJSONArray("hashes") ?: continue
-                for (h in 0 until hashes.length()) {
-                    hashes.optString(h).takeIf { it.isNotEmpty() }
-                        ?.let { hashToGame[it.lowercase()] = id }
+                val hashes = g.optJSONArray("Hashes") ?: g.optJSONArray("hashes")
+                if (hashes != null) {
+                    for (h in 0 until hashes.length()) {
+                        normalizeHash(hashes.optString(h))?.let { hashToGame[it] = id }
+                    }
                 }
             }
             if (hashToGame.isEmpty()) null else Catalog(hashToGame, gameToTotal)
@@ -567,12 +571,12 @@ object RaLibrary {
     // ---- hashing ----------------------------------------------------------------------------
 
     private fun cachedHash(serial: String): String? = runCatching {
-        MainActivityRuntime.prefs.getString(HASH_PREFIX + serial, null)?.takeIf { it.isNotEmpty() }
+        MainActivityRuntime.prefs.getString(HASH_PREFIX + serial, null)?.let(::normalizeHash)
     }.getOrNull()
 
     private fun hashAndCache(serial: String, path: String): String? {
         val hash = runCatching { NativeApp.getAchievementsHashForPath(path) }.getOrNull()
-            ?.lowercase()?.takeIf { it.length == 32 } ?: return null
+            ?.let(::normalizeHash) ?: return null
         runCatching {
             MainActivityRuntime.prefs.edit().putString(HASH_PREFIX + serial, hash).apply()
         }
@@ -580,6 +584,10 @@ object RaLibrary {
     }
 
     // ---- http -------------------------------------------------------------------------------
+
+    /** RA hashes are MD5 values; trim transport noise and canonicalize before lookup/cache. */
+    private fun normalizeHash(value: String?): String? = value?.trim()?.lowercase()
+        ?.takeIf { it.matches(Regex("[0-9a-f]{32}")) }
 
     private fun enc(s: String): String =
         java.net.URLEncoder.encode(s, "UTF-8")
@@ -590,6 +598,7 @@ object RaLibrary {
             connectTimeout = 15_000
             readTimeout = 30_000
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "PS2-XMB RetroAchievements client")
             try {
                 if (responseCode != HttpURLConnection.HTTP_OK) null
                 else inputStream.bufferedReader().use { it.readText() }

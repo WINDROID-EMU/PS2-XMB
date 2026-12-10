@@ -10,8 +10,9 @@ import java.io.File
 
 /**
  * Box-art style for the library: 2D flat scans (the "default" mirror, JPG) or
- * 3D rendered cases (the "3d" mirror, PNG). Both come from the same xlenore
- * repos. Persisted in MainActivityRuntime.prefs and read by [GameInfo.coverUrl], so flipping
+ * 3D rendered cases (the "3d" mirror, PNG). PS2 covers use WINDROID-EMU/PS2CAPAS;
+ * PS1 covers keep the xlenore mirror. Persisted in MainActivityRuntime.prefs and read by
+ * [GameInfo.coverUrl], so flipping
  * it recomposes the grid and re-downloads covers in the chosen style.
  */
 object CoverArtStyle {
@@ -25,7 +26,7 @@ object CoverArtStyle {
 }
 
 /**
- * Where PS2 covers are downloaded from (issue #1086). Empty: xlenore's ps2-covers, as always. Else a
+ * Where PS2 covers are downloaded from (issue #1086). Empty: WINDROID-EMU/PS2CAPAS. Else a
  * GitHub repository laid out as xlenore's (covers/default/<serial>.jpg, covers/3d/<serial>.png), named
  * "owner/repo" or "owner/repo@branch" (main when no branch is given), or a full http(s) address with
  * {serial} in it, where {style} becomes default or 3d and {ext} jpg or png. PS1 games keep psx-covers.
@@ -65,10 +66,10 @@ object CoverSource {
         return null
     }
 
-    /** A PS2 cover's address: the source chosen, else xlenore's. */
+    /** A PS2 cover's address: the source chosen, else WINDROID-EMU/PS2CAPAS. */
     fun ps2Url(serial: String, use3d: Boolean): String = url(serial, use3d)
-        ?: if (use3d) "https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/3d/$serial.png"
-        else "https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/$serial.jpg"
+        ?: if (use3d) "https://raw.githubusercontent.com/WINDROID-EMU/PS2CAPAS/main/covers/3d/$serial.png"
+        else "https://raw.githubusercontent.com/WINDROID-EMU/PS2CAPAS/main/covers/default/$serial.jpg"
 }
 
 /**
@@ -425,7 +426,7 @@ object LibraryView {
  * until we add a gamedb JNI bridge.
  *
  * `platform` distinguishes PS1 ("ps1") from PS2 ("ps2") so we hit the
- * right cover repo: xlenore/ps2-covers vs xlenore/psx-covers. Native
+ * right cover repo: WINDROID-EMU/PS2CAPAS for PS2 vs xlenore/psx-covers for PS1. Native
  * (getGameSerialFromFd) tags its return with the platform when SYSTEM.CNF
  * is parseable; filename-only fallback defaults to "ps2".
  */
