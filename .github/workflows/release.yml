@@ -2,6 +2,8 @@ name: Build and Publish Android Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -82,7 +84,7 @@ jobs:
           fi
           cp "$APK_PATH" release-artifacts/ARMSX2-XMB-arm64-v8a-release.apk
           TAG="${{ github.ref_name }}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.ref_type }}" != "tag" ]; then
             if [ -n "${{ inputs.tag_name }}" ]; then
               TAG="${{ inputs.tag_name }}"
             else
