@@ -45,6 +45,7 @@ class SettingsActivity : Activity() {
         private const val REQUEST_PICK_BIOS = 3001
         private const val REQUEST_ADD_GAME_DIR = 3002
         private const val REQUEST_PICK_DRIVER_ZIP = 3003
+        private const val REQUEST_PICK_LSFG_DLL = 3004
     }
 
     private lateinit var categoryBar: XmbCategoryBar
@@ -592,7 +593,7 @@ class SettingsActivity : Activity() {
         items.add(switchItem(
             "Fast Boot (pular abertura)",
             "Ignora o logo de inicialização do PlayStation e inicia o jogo direto",
-            PrefsHelper.KEY_FAST_BOOT, false
+            PrefsHelper.KEY_FAST_BOOT, true
         ))
     }
 
@@ -673,7 +674,7 @@ class SettingsActivity : Activity() {
         val prefs = PrefsHelper.prefs(this)
         items.add(listItem(
             "Renderer", PrefsHelper.RENDERER_LABELS,
-            prefs.getInt(PrefsHelper.KEY_RENDERER, NativeLib.RENDERER_AUTO)
+            prefs.getInt(PrefsHelper.KEY_RENDERER, NativeLib.RENDERER_VULKAN)
         ) { prefs.edit().putInt(PrefsHelper.KEY_RENDERER, it).apply() })
 
         val resScale = prefs.getInt(PrefsHelper.KEY_RES_SCALE, 1)
@@ -689,7 +690,7 @@ class SettingsActivity : Activity() {
 
         items.add(listItem(
             "Proporção de Tela", PrefsHelper.ASPECT_RATIO_LABELS,
-            prefs.getInt(PrefsHelper.KEY_ASPECT_RATIO, 1).coerceIn(0, PrefsHelper.ASPECT_RATIO_LABELS.lastIndex)
+            prefs.getInt(PrefsHelper.KEY_ASPECT_RATIO, 0).coerceIn(0, PrefsHelper.ASPECT_RATIO_LABELS.lastIndex)
         ) { prefs.edit().putInt(PrefsHelper.KEY_ASPECT_RATIO, it).apply() })
 
         val eeCycleRates = arrayOf("-3 (50%)", "-2 (60%)", "-1 (75%)", "0 (100% Normal)", "1 (130%)", "2 (180%)", "3 (300%)")
@@ -748,6 +749,87 @@ class SettingsActivity : Activity() {
             com.armsx2.CustomDriver.setUbwcFlagHint(!ubwcHint)
             rebuildItems()
         })
+
+        buildLsfgGraphicsItems(items, prefs)
+    }
+
+    private fun lsfgStatusText(dllPath: String): String {
+        if (kr.co.iefriends.pcsx2.NativeApp.hasNoNativeBinary) return "Núcleo indisponível"
+        return when (kr.co.iefriends.pcsx2.NativeApp.lsfgAvailability(dllPath)) {
+            0 -> "Pronto para uso (Vulkan)"
+            1 -> "Indisponível nesta compilação"
+            2 -> "Requer renderizador Vulkan"
+            3 -> "GPU não suportada (requer Adreno 7xx+, 6xx Turnip ou Mali)"
+            4 -> "Importe o arquivo Lossless.dll abaixo"
+            5 -> "Arquivo Lossless.dll inválido ou ilegível"
+            6 -> "Falha ao inicializar LSFG neste dispositivo"
+            7 -> "Dispositivo perdido — reative para tentar novamente"
+            else -> "Indisponível"
+        }
+    }
+
+    private fun buildLsfgGraphicsItems(items: MutableList<XmbItem>, prefs: android.content.SharedPreferences) {
+        val dllPath = prefs.getString(PrefsHelper.KEY_LSFG_DLL_PATH, "") ?: ""
+        val hasDll = dllPath.isNotEmpty() && File(dllPath).exists()
+
+        items.add(switchItem(
+            "FrameGen (Lossless Scaling)",
+            lsfgStatusText(dllPath),
+            PrefsHelper.KEY_LSFG_ENABLED, false
+        ) {
+            if (prefs.getBoolean(PrefsHelper.KEY_LSFG_ENABLED, false) && !kr.co.iefriends.pcsx2.NativeApp.hasNoNativeBinary) {
+                kr.co.iefriends.pcsx2.NativeApp.lsfgRetry()
+            }
+        })
+
+        items.add(actionItem(
+            "Arquivo Lossless.dll (FrameGen)",
+            if (hasDll) "Importado: ${File(dllPath).name}" else "Nenhum arquivo selecionado — toque para importar Lossless.dll",
+            if (hasDll) "DLL" else "PICK",
+            if (hasDll) Xmb.ACCENT else 0x99FFFFFF.toInt()
+        ) {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            startActivityForResult(intent, REQUEST_PICK_LSFG_DLL)
+        })
+
+        val mult = prefs.getInt(PrefsHelper.KEY_LSFG_MULTIPLIER, 2)
+        val multIdx = PrefsHelper.LSFG_MULTIPLIER_VALUES.indexOf(mult).coerceAtLeast(0)
+        items.add(listItem(
+            "FrameGen: Multiplicador",
+            PrefsHelper.LSFG_MULTIPLIER_LABELS,
+            multIdx
+        ) { prefs.edit().putInt(PrefsHelper.KEY_LSFG_MULTIPLIER, PrefsHelper.LSFG_MULTIPLIER_VALUES[it]).apply() })
+
+        items.add(switchItem(
+            "FrameGen: Modo Performance (3.1p)",
+            "Usa shaders mais leves recomendados para GPUs mobile",
+            PrefsHelper.KEY_LSFG_PERFORMANCE, true
+        ))
+
+        items.add(switchItem(
+            "FrameGen: Precisão FP16",
+            "Usa shaders half-precision (mais rápido em GPUs compatíveis)",
+            PrefsHelper.KEY_LSFG_FP16, false
+        ))
+
+        val flow = prefs.getInt(PrefsHelper.KEY_LSFG_FLOW_SCALE, 100)
+        val flowIdx = PrefsHelper.LSFG_FLOW_SCALE_VALUES.indexOf(flow).coerceAtLeast(PrefsHelper.LSFG_FLOW_SCALE_VALUES.lastIndex)
+        items.add(listItem(
+            "FrameGen: Flow Scale",
+            PrefsHelper.LSFG_FLOW_SCALE_LABELS,
+            flowIdx
+        ) { prefs.edit().putInt(PrefsHelper.KEY_LSFG_FLOW_SCALE, PrefsHelper.LSFG_FLOW_SCALE_VALUES[it]).apply() })
+
+        val targetRate = prefs.getInt(PrefsHelper.KEY_LSFG_TARGET_RATE, 0)
+        val targetIdx = PrefsHelper.LSFG_TARGET_RATE_VALUES.indexOf(targetRate).coerceAtLeast(0)
+        items.add(listItem(
+            "FrameGen: Taxa Alvo (Adaptativo)",
+            PrefsHelper.LSFG_TARGET_RATE_LABELS,
+            targetIdx
+        ) { prefs.edit().putInt(PrefsHelper.KEY_LSFG_TARGET_RATE, PrefsHelper.LSFG_TARGET_RATE_VALUES[it]).apply() })
     }
 
     private fun showCustomDriverDialog() {
@@ -1470,14 +1552,49 @@ class SettingsActivity : Activity() {
             }
 
             REQUEST_ADD_GAME_DIR -> {
-                val resolved = resolveTreeUriToPath(uri)
+                val resolved = PrefsHelper.resolveTreeUriToPath(this, uri)
                 if (resolved != null) {
                     val dirs = PrefsHelper.getGameDirs(this)
                     dirs.add(resolved)
                     PrefsHelper.setGameDirs(this, dirs)
+                    val dir = File(resolved)
+                    if (!Environment.isExternalStorageManager() || !dir.canRead() || dir.listFiles() == null) {
+                        Toast.makeText(
+                            this,
+                            "Pasta adicionada, mas sem permissão de leitura. Conceda Acesso a Todos os Arquivos.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        Toast.makeText(this, "Pasta adicionada: $resolved", Toast.LENGTH_SHORT).show()
+                    }
                     rebuildItems()
                 } else {
                     Toast.makeText(this, "Não foi possível resolver o caminho", Toast.LENGTH_LONG).show()
+                }
+            }
+
+            REQUEST_PICK_LSFG_DLL -> {
+                val dest = File(File(filesDir, "lsfg").apply { mkdirs() }, "Lossless.dll")
+                if (copyUriToFile(uri, dest)) {
+                    if (!kr.co.iefriends.pcsx2.NativeApp.hasNoNativeBinary) {
+                        kr.co.iefriends.pcsx2.NativeApp.lsfgDllChanged()
+                    }
+                    val reason = if (!kr.co.iefriends.pcsx2.NativeApp.hasNoNativeBinary) {
+                        kr.co.iefriends.pcsx2.NativeApp.lsfgAvailability(dest.absolutePath)
+                    } else 0
+                    if (reason == 5) {
+                        dest.delete()
+                        Toast.makeText(this, "Arquivo inválido: não é um Lossless.dll legível", Toast.LENGTH_LONG).show()
+                    } else {
+                        PrefsHelper.prefs(this).edit()
+                            .putString(PrefsHelper.KEY_LSFG_DLL_PATH, dest.absolutePath)
+                            .apply()
+                        PrefsHelper.applyAllSettingsToNative(this)
+                        Toast.makeText(this, "Lossless.dll importado com sucesso", Toast.LENGTH_SHORT).show()
+                    }
+                    rebuildItems()
+                } else {
+                    Toast.makeText(this, "Falha ao copiar Lossless.dll", Toast.LENGTH_LONG).show()
                 }
             }
 
@@ -1504,18 +1621,6 @@ class SettingsActivity : Activity() {
                     }
                 }.start()
             }
-        }
-    }
-
-    private fun resolveTreeUriToPath(treeUri: Uri): String? {
-        val docId = DocumentsContract.getTreeDocumentId(treeUri) ?: return null
-        val split = docId.split(':')
-        val type = split.getOrNull(0) ?: return null
-        val rel = split.getOrNull(1).orEmpty()
-        return if (type.equals("primary", ignoreCase = true)) {
-            if (rel.isEmpty()) "/storage/emulated/0" else "/storage/emulated/0/$rel"
-        } else {
-            if (rel.isEmpty()) "/storage/$type" else "/storage/$type/$rel"
         }
     }
 

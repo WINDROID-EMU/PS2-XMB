@@ -439,6 +439,10 @@ public class NativeApp {
 	 *  bonus set. Empty when signed out or on a failure. Waits on the network: off the UI thread. */
 	public static native String getAchievementSetsForHash(String hash);
 
+	/** Fetches all achievements and the signed-in user's unlock status for a disc hash.
+	 *  Returns JSON {"gameId":int,"items":[...]} or empty on failure/signed-out. */
+	public static native String getGameAchievementsForHash(String hash);
+
 	/** Live RetroAchievements rich-presence string. Recomputed every
 	 *  second on the native side from the game's RAM. Empty when no game,
 	 *  no client, or RP not supported by the loaded set. */

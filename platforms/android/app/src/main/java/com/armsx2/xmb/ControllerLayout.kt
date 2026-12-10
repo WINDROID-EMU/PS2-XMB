@@ -40,40 +40,44 @@ object ControllerLayout {
     const val MAX_SCALE = 2f
     const val MIN_OPACITY = 0.2f
     const val MAX_OPACITY = 1f
-    const val DEFAULT_OPACITY = 0.65f
+    const val DEFAULT_OPACITY = 0.86f
 
     private const val KEY_LAYOUT = "controller_layout"
     private const val KEY_OPACITY = "controller_opacity"
 
     /** Controls in the order of the reference overlay XML. */
     fun defaults(): MutableList<ControlSpec> = mutableListOf(
-        ControlSpec("l2", "L2", 120f, 95f, 150f, 140f, ControlShape.RECT,
+        ControlSpec("l2", "L2", -140f, 120f, 150f, 140f, ControlShape.RECT,
             R.drawable.btn_l2, NativeLib.BTN_L2),
-        ControlSpec("l1", "L1", 300f, 95f, 150f, 140f, ControlShape.RECT,
+        ControlSpec("l1", "L1", 20f, 120f, 150f, 140f, ControlShape.RECT,
             R.drawable.btn_l1, NativeLib.BTN_L1),
-        ControlSpec("r1", "R1", 1620f, 95f, 150f, 140f, ControlShape.RECT,
+        ControlSpec("l3", "L3", 180f, 120f, 150f, 140f, ControlShape.RECT,
+            R.drawable.btn_l3, NativeLib.BTN_L3),
+        ControlSpec("r3", "R3", 1700f, 120f, 150f, 140f, ControlShape.RECT,
+            R.drawable.btn_r3, NativeLib.BTN_R3),
+        ControlSpec("r1", "R1", 1880f, 120f, 150f, 140f, ControlShape.RECT,
             R.drawable.btn_r1, NativeLib.BTN_R1),
-        ControlSpec("r2", "R2", 1800f, 95f, 150f, 140f, ControlShape.RECT,
+        ControlSpec("r2", "R2", 2040f, 120f, 150f, 140f, ControlShape.RECT,
             R.drawable.btn_r2, NativeLib.BTN_R2),
-        ControlSpec("dpad", "D-PAD", 240f, 480f, 375f, 375f, ControlShape.DPAD,
-            R.drawable.btn_dpad_up),
-        ControlSpec("triangle", "△", 1605f, 280f, 140f, 150f, ControlShape.OVAL,
+        ControlSpec("dpad", "D-PAD", 60f, 480f, 375f, 375f, ControlShape.DPAD,
+            R.drawable.btn_dpad_up).apply { scale = 0.68f },
+        ControlSpec("triangle", "△", 1800f, 580f, 140f, 150f, ControlShape.OVAL,
             R.drawable.btn_triangle, NativeLib.BTN_TRIANGLE),
-        ControlSpec("square", "□", 1440f, 445f, 140f, 150f, ControlShape.OVAL,
+        ControlSpec("square", "□", 1660f, 720f, 140f, 150f, ControlShape.OVAL,
             R.drawable.btn_square, NativeLib.BTN_SQUARE),
-        ControlSpec("circle", "○", 1770f, 445f, 140f, 150f, ControlShape.OVAL,
+        ControlSpec("circle", "○", 1940f, 720f, 140f, 150f, ControlShape.OVAL,
             R.drawable.btn_circle, NativeLib.BTN_CIRCLE),
-        ControlSpec("cross", "✕", 1605f, 610f, 140f, 150f, ControlShape.OVAL,
+        ControlSpec("cross", "✕", 1800f, 860f, 140f, 150f, ControlShape.OVAL,
             R.drawable.btn_cross, NativeLib.BTN_CROSS),
-        ControlSpec("stick_l", "L3", 250f, 860f, 260f, 270f, ControlShape.STICK,
+        ControlSpec("stick_l", "L3", 440f, 820f, 260f, 270f, ControlShape.STICK,
             R.drawable.analog_left_base, NativeLib.BTN_L3, NativeLib.AXIS_LEFT_X, NativeLib.AXIS_LEFT_Y,
             R.drawable.analog_left_stick),
-        ControlSpec("stick_r", "R3", 1660f, 860f, 260f, 270f, ControlShape.STICK,
+        ControlSpec("stick_r", "R3", 1320f, 820f, 260f, 270f, ControlShape.STICK,
             R.drawable.analog_right_base, NativeLib.BTN_R3, NativeLib.AXIS_RIGHT_X, NativeLib.AXIS_RIGHT_Y,
             R.drawable.analog_right_stick),
-        ControlSpec("select", "SELECT", 840f, 850f, 120f, 80f, ControlShape.RECT,
+        ControlSpec("select", "SELECT", 840f, 1000f, 120f, 80f, ControlShape.RECT,
             R.drawable.btn_select, NativeLib.BTN_SELECT),
-        ControlSpec("start", "START", 1020f, 850f, 110f, 90f, ControlShape.RECT,
+        ControlSpec("start", "START", 1020f, 1000f, 110f, 90f, ControlShape.RECT,
             R.drawable.btn_start, NativeLib.BTN_START)
     )
 

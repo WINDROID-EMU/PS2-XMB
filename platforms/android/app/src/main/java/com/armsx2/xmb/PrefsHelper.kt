@@ -1,8 +1,11 @@
 package com.armsx2.xmb
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import com.armsx2.config.ConfigStore
 import com.armsx2.config.Settings
 import java.io.File
@@ -29,6 +32,13 @@ object PrefsHelper {
     const val KEY_MSAA_MODE = "msaa_mode"
     const val KEY_DOWNSAMPLE_MODE = "downsample_mode"
     const val KEY_CUSTOM_DRIVER_ID = "customDriverId"
+    const val KEY_LSFG_ENABLED = "lsfg_enabled"
+    const val KEY_LSFG_MULTIPLIER = "lsfg_multiplier"
+    const val KEY_LSFG_DLL_PATH = "lsfg_dll_path"
+    const val KEY_LSFG_PERFORMANCE = "lsfg_performance"
+    const val KEY_LSFG_FP16 = "lsfg_fp16"
+    const val KEY_LSFG_FLOW_SCALE = "lsfg_flow_scale"
+    const val KEY_LSFG_TARGET_RATE = "lsfg_target_rate"
     const val KEY_FAST_BOOT = "fast_boot"
     const val KEY_SHOW_FPS = "show_fps"
     const val KEY_ANALOG_CONTROLLER = "analog_controller"
@@ -85,6 +95,12 @@ object PrefsHelper {
         "8x SSAA"
     )
     val DOWNSAMPLE_MODE_LABELS = arrayOf("Desativado", "Box (SSAA)", "Adaptativo")
+    val LSFG_MULTIPLIER_VALUES = intArrayOf(2, 3, 4)
+    val LSFG_MULTIPLIER_LABELS = arrayOf("2x", "3x", "4x")
+    val LSFG_FLOW_SCALE_VALUES = intArrayOf(25, 50, 75, 100)
+    val LSFG_FLOW_SCALE_LABELS = arrayOf("25%", "50%", "75%", "100%")
+    val LSFG_TARGET_RATE_VALUES = intArrayOf(0, 60, 90, 120, 144)
+    val LSFG_TARGET_RATE_LABELS = arrayOf("Fixo (Multiplicador)", "60 Hz", "90 Hz", "120 Hz", "144 Hz")
     val RENDERER_LABELS = arrayOf("Auto (Recomendado)", "Vulkan", "OpenGL ES 3", "Software")
     val AUDIO_BACKEND_LABELS = arrayOf("Oboe (AAudio)", "Cubeb", "Null (Mute)")
     val BIOS_MODE_LABELS = arrayOf("Automático (Externa / OpenPS2BIOS)", "BIOS Externa (.bin)", "OpenPS2BIOS v0.7 (HLE PS2)")
@@ -106,6 +122,52 @@ object PrefsHelper {
 
     fun setGameDirs(context: Context, dirs: Set<String>) {
         prefs(context).edit().putStringSet(KEY_GAME_DIRS, dirs.toSet()).apply()
+    }
+
+    fun resolveTreeUriToPath(context: Context, treeUri: Uri): String? {
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: Throwable) {
+        }
+
+        val docId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+
+        if (docId.startsWith("raw:", ignoreCase = true)) {
+            return docId.substring(4).ifEmpty { null }
+        }
+
+        val split = docId.split(':', limit = 2)
+        val type = split.getOrNull(0) ?: return null
+        val rel = split.getOrNull(1).orEmpty().trimStart('/')
+
+        val base = when {
+            type.equals("primary", ignoreCase = true) ->
+                Environment.getExternalStorageDirectory().absolutePath
+            type.equals("home", ignoreCase = true) ->
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).absolutePath
+            type.equals("downloads", ignoreCase = true) ->
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
+            else -> {
+                val direct = "/storage/$type"
+                if (File(direct).exists()) {
+                    direct
+                } else {
+                    context.getExternalFilesDirs(null)
+                        .filterNotNull()
+                        .map { it.absolutePath.substringBefore("/Android/data") }
+                        .firstOrNull { it.endsWith("/$type") || File(it, rel).exists() }
+                        ?: direct
+                }
+            }
+        }
+        return if (rel.isEmpty()) base else "$base/$rel"
     }
 
     fun getStoreSourceUrl(context: Context): String {
@@ -182,20 +244,27 @@ object PrefsHelper {
 
     fun applyAllSettingsToNative(context: Context) {
         val p = prefs(context)
-        val renderer = p.getInt(KEY_RENDERER, NativeLib.RENDERER_AUTO)
+        val renderer = p.getInt(KEY_RENDERER, NativeLib.RENDERER_VULKAN)
         val audioBackend = p.getInt(KEY_AUDIO_BACKEND, NativeLib.AUDIO_AAUDIO)
         val audioVolume = p.getInt(KEY_AUDIO_VOLUME, 100)
         val audioMuted = p.getBoolean(KEY_AUDIO_MUTED, false)
         val resScale = p.getInt(KEY_RES_SCALE, 1)
         val texFilter = p.getInt(KEY_TEX_FILTER, 0)
-        val aspectRatio = p.getInt(KEY_ASPECT_RATIO, 1)
+        val aspectRatio = p.getInt(KEY_ASPECT_RATIO, 0)
         val pgxp = p.getBoolean(KEY_PGXP, false)
         val widescreen = p.getBoolean(KEY_WIDESCREEN, false)
         val trueColor = p.getBoolean(KEY_TRUE_COLOR, true)
         val msaaMode = p.getInt(KEY_MSAA_MODE, 0)
         val downsampleMode = p.getInt(KEY_DOWNSAMPLE_MODE, 0)
         val customDriverId = p.getString(KEY_CUSTOM_DRIVER_ID, "") ?: ""
-        val fastBoot = p.getBoolean(KEY_FAST_BOOT, false)
+        val lsfgEnabled = p.getBoolean(KEY_LSFG_ENABLED, false)
+        val lsfgMultiplier = p.getInt(KEY_LSFG_MULTIPLIER, 2).coerceIn(2, 4)
+        val lsfgDllPath = p.getString(KEY_LSFG_DLL_PATH, "") ?: ""
+        val lsfgPerformance = p.getBoolean(KEY_LSFG_PERFORMANCE, true)
+        val lsfgFp16 = p.getBoolean(KEY_LSFG_FP16, false)
+        val lsfgFlowScale = p.getInt(KEY_LSFG_FLOW_SCALE, 100).coerceIn(25, 100)
+        val lsfgTargetRate = p.getInt(KEY_LSFG_TARGET_RATE, 0).coerceIn(0, 1000)
+        val fastBoot = p.getBoolean(KEY_FAST_BOOT, true)
         val biosMode = p.getInt(KEY_BIOS_MODE, 2)
         val showFps = p.getBoolean(KEY_SHOW_FPS, false)
         val analogController = p.getBoolean(KEY_ANALOG_CONTROLLER, true)
@@ -257,7 +326,14 @@ object PrefsHelper {
                 graphics = base.graphics.copy(
                     textureFiltering = texFilter.coerceIn(0, 3),
                     hwMipmap = mipmap != 0,
-                    tvShader = tvShader.coerceIn(0, 7)
+                    tvShader = tvShader.coerceIn(0, 7),
+                    lsfgEnabled = lsfgEnabled,
+                    lsfgMultiplier = lsfgMultiplier,
+                    lsfgDllPath = lsfgDllPath,
+                    lsfgPerformance = lsfgPerformance,
+                    lsfgFp16 = lsfgFp16,
+                    lsfgFlowScale = lsfgFlowScale,
+                    lsfgTargetRate = lsfgTargetRate
                 ),
                 output = base.output.copy(
                     renderer = rendererStr,

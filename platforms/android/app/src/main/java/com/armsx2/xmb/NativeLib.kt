@@ -32,6 +32,7 @@ object NativeLib {
     @Volatile private var achievementsLoginInProgress = false
     @Volatile private var achievementsLoginError = ""
     private val scannedSerials = mutableSetOf<String>()
+    private val scannedGamePaths = LinkedHashSet<String>()
 
     // Button indices (matching XMB frontend / ControllerLayout / InputMapping)
     const val BTN_SELECT = 0
@@ -667,8 +668,15 @@ object NativeLib {
         val seenPaths = HashSet<String>()
         val cache = loadGameCache()
         var cacheDirty = false
+        scannedGamePaths.clear()
 
-        for (dirPath in dirs) {
+        for (rawDirPath in dirs) {
+            val dirPath = if (rawDirPath.startsWith("content://")) {
+                val ctx = appContext
+                if (ctx != null) PrefsHelper.resolveTreeUriToPath(ctx, android.net.Uri.parse(rawDirPath)) ?: rawDirPath else rawDirPath
+            } else {
+                rawDirPath
+            }
             val dir = File(dirPath)
             if (!dir.exists() || !dir.isDirectory) continue
             dir.walkTopDown().maxDepth(4).forEach { file ->
@@ -686,7 +694,7 @@ object NativeLib {
                         it.optString("title").isNotEmpty()
                 }
 
-                var serial = if (!invalidateCache && cached != null) cached.optString("serial") else ""
+                var serial = if (!invalidateCache && cached != null) normalizeSerial(cached.optString("serial")) else ""
                 var title = if (!invalidateCache && cached != null) cached.optString("title") else ""
                 var region = if (!invalidateCache && cached != null) cached.optString("region") else ""
 
@@ -694,7 +702,7 @@ object NativeLib {
                     if (serial.isEmpty()) {
                         try {
                             val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                            serial = NativeApp.getGameSerialFromFd(pfd.detachFd()) ?: ""
+                            serial = normalizeSerial(NativeApp.getGameSerialFromFd(pfd.detachFd()) ?: "")
                         } catch (_: Throwable) {
                         }
                     }
@@ -706,7 +714,7 @@ object NativeLib {
                     }
                     val titleParts = titleInfo.split('|')
                     if (serial.isEmpty() && titleParts.size >= 2) {
-                        serial = titleParts[1].trim()
+                        serial = normalizeSerial(titleParts[1])
                     }
                     val probedTitle = titleParts.firstOrNull()?.trim().orEmpty()
                     if (probedTitle.isNotEmpty()) {
@@ -730,16 +738,17 @@ object NativeLib {
                 }
 
                 if (title.isNotEmpty()) {
-                    val prevTitle = cached?.optString("title").orEmpty()
-                    val prevSerial = cached?.optString("serial").orEmpty()
+                    val prevObj = cache.optJSONObject(absPath)
+                    val prevTitle = prevObj?.optString("title").orEmpty()
+                    val prevSerial = prevObj?.optString("serial").orEmpty()
                     if (cached == null || prevTitle != title || prevSerial != serial) {
-                        cache.put(absPath, org.json.JSONObject().apply {
-                            put("size", fileLen)
-                            put("mtime", fileMtime)
-                            put("title", title)
-                            put("serial", serial)
-                            put("region", region)
-                        })
+                        val entryObj = prevObj ?: JSONObject()
+                        entryObj.put("size", fileLen)
+                        entryObj.put("mtime", fileMtime)
+                        entryObj.put("title", title)
+                        entryObj.put("serial", serial)
+                        entryObj.put("region", region)
+                        cache.put(absPath, entryObj)
                         cacheDirty = true
                     }
                 } else {
@@ -759,10 +768,18 @@ object NativeLib {
                 if (serial.isNotEmpty()) {
                     scannedSerials.add(serial)
                 }
+                scannedGamePaths.add(absPath)
+
+                val achObj = cache.optJSONObject(absPath)
+                val achGameId = achObj?.optInt("achGameId", 0) ?: 0
+                val achTotal = achObj?.optInt("achTotal", 0) ?: 0
+                val achUnlocked = achObj?.optInt("achUnlocked", 0) ?: 0
+                val achUnlockedHc = achObj?.optInt("achUnlockedHc", 0) ?: 0
+                val achHash = achObj?.optString("achHash").orEmpty()
 
                 // Format expected by MainActivity.parseGameEntries:
-                // title \t serial \t region \t path \t fileSizeBytes \t coverPath
-                results.add("$title\t$serial\t$region\t$absPath\t$fileLen\t$coverPath")
+                // title \t serial \t region \t path \t fileSizeBytes \t coverPath \t gameId \t total \t unlocked \t unlockedHc \t hash
+                results.add("$title\t$serial\t$region\t$absPath\t$fileLen\t$coverPath\t$achGameId\t$achTotal\t$achUnlocked\t$achUnlockedHc\t$achHash")
             }
         }
         if (cacheDirty) {
@@ -791,19 +808,27 @@ object NativeLib {
         return "ok\t$downloaded"
     }
 
+    private fun normalizeSerial(raw: String): String {
+        val trimmed = raw.trim()
+        val colon = trimmed.indexOf(':')
+        return if (colon in 1..4) trimmed.substring(colon + 1).trim() else trimmed
+    }
+
     fun downloadCoverForSerial(serial: String, urlTemplate: String): String? {
-        if (serial.isEmpty() || serial == "UNKNOWN") return null
+        val cleanSerial = normalizeSerial(serial)
+        if (cleanSerial.isEmpty() || cleanSerial == "UNKNOWN") return null
         val coversDir = File(nativeGetCoversDir())
-        val existingJpg = File(coversDir, "$serial.jpg")
+        val existingJpg = File(coversDir, "$cleanSerial.jpg")
         if (existingJpg.exists() && existingJpg.length() > 0) return existingJpg.absolutePath
-        val existingPng = File(coversDir, "$serial.png")
+        val existingPng = File(coversDir, "$cleanSerial.png")
         if (existingPng.exists() && existingPng.length() > 0) return existingPng.absolutePath
 
         val urlStr = urlTemplate
-            .replace("\${serial}", serial)
-            .replace("%serial%", serial)
+            .replace("\${serial}", cleanSerial)
+            .replace("%serial%", cleanSerial)
+            .replace("{serial}", cleanSerial)
         val ext = if (urlStr.substringBefore('?').endsWith(".png", ignoreCase = true)) "png" else "jpg"
-        val outFile = File(coversDir, "$serial.$ext")
+        val outFile = File(coversDir, "$cleanSerial.$ext")
         return try {
             val conn = URL(urlStr).openConnection() as HttpURLConnection
             conn.connectTimeout = 8000
@@ -956,8 +981,96 @@ object NativeLib {
         }
     }
 
-    fun nativeRefreshAchievementsProgress(): Boolean = false
-    fun nativeGetGameAchievements(gameId: Int, gameHash: String): Array<String> = emptyArray()
+    fun nativeRefreshAchievementsProgress(): Boolean {
+        if (NativeApp.hasNoNativeBinary) return false
+        val paths = scannedGamePaths.toList()
+        if (paths.isEmpty()) return false
+        val cache = loadGameCache()
+        var dirty = false
+        var anyUpdated = false
+        for (absPath in paths) {
+            val entry = cache.optJSONObject(absPath) ?: JSONObject()
+            var hash = entry.optString("achHash").orEmpty()
+            if (hash.isEmpty()) {
+                hash = try {
+                    NativeApp.getAchievementsHashForPath(absPath).orEmpty()
+                } catch (_: Throwable) {
+                    ""
+                }
+                if (hash.isNotEmpty()) {
+                    entry.put("achHash", hash)
+                    cache.put(absPath, entry)
+                    dirty = true
+                }
+            }
+            if (hash.isEmpty()) continue
+            val jsonStr = try {
+                NativeApp.getGameAchievementsForHash(hash)
+            } catch (_: Throwable) {
+                ""
+            }
+            if (jsonStr.isNullOrEmpty()) continue
+            try {
+                val obj = JSONObject(jsonStr)
+                val gid = obj.optInt("gameId", 0)
+                val items = obj.optJSONArray("items") ?: JSONArray()
+                var unlocked = 0
+                var unlockedHc = 0
+                for (i in 0 until items.length()) {
+                    val a = items.optJSONObject(i) ?: continue
+                    if (a.optBoolean("unlocked", false)) unlocked++
+                    if (a.optBoolean("hardcore", false)) unlockedHc++
+                }
+                entry.put("achGameId", gid)
+                entry.put("achTotal", items.length())
+                entry.put("achUnlocked", unlocked)
+                entry.put("achUnlockedHc", unlockedHc)
+                cache.put(absPath, entry)
+                dirty = true
+                anyUpdated = true
+            } catch (_: Throwable) {
+            }
+        }
+        if (dirty) {
+            saveGameCache(cache)
+        }
+        return anyUpdated
+    }
+
+    fun nativeGetGameAchievements(gameId: Int, gameHash: String, gamePath: String = ""): Array<String> {
+        if (NativeApp.hasNoNativeBinary) return emptyArray()
+        val hash = gameHash.ifEmpty {
+            if (gamePath.isNotEmpty()) {
+                try {
+                    NativeApp.getAchievementsHashForPath(gamePath).orEmpty()
+                } catch (_: Throwable) {
+                    ""
+                }
+            } else {
+                ""
+            }
+        }
+        if (hash.isEmpty()) return emptyArray()
+        val jsonStr = try {
+            NativeApp.getGameAchievementsForHash(hash)
+        } catch (_: Throwable) {
+            ""
+        }
+        if (jsonStr.isNullOrEmpty()) return emptyArray()
+        return try {
+            val obj = JSONObject(jsonStr)
+            val arr = obj.optJSONArray("items") ?: JSONArray()
+            val out = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val a = arr.optJSONObject(i) ?: continue
+                out.add(a.toString())
+            }
+            out.toTypedArray()
+        } catch (_: Throwable) {
+            emptyArray()
+        }
+    }
+
     fun nativePollAchievementNotifications(): Array<String> = emptyArray()
 
     fun nativeGetRunningGameInfo(): Array<String> {

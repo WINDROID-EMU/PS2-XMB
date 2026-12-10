@@ -51,8 +51,9 @@ class MainActivity : Activity() {
         private const val CATEGORY_ACHIEVEMENTS = 3
         private const val CATEGORY_SETTINGS = 4
 
-        /** Default cover source: the ps2-covers collection, one JPG per game serial. */
+        /** Default cover source: the WINDROID-EMU/PS2CAPAS collection, one JPG per game serial. */
         private const val DEFAULT_COVER_URLS =
+            "https://raw.githubusercontent.com/WINDROID-EMU/PS2CAPAS/main/covers/default/\${serial}.jpg\n" +
             "https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/\${serial}.jpg"
     }
 
@@ -575,7 +576,7 @@ class MainActivity : Activity() {
         val prefs = PrefsHelper.prefs(this)
         val stored = prefs.getString(PrefsHelper.KEY_COVER_URLS, "") ?: ""
         val templates = stored.lines().map { it.trim() }.filter { it.isNotEmpty() }
-            .ifEmpty { listOf(DEFAULT_COVER_URLS) }
+            .ifEmpty { DEFAULT_COVER_URLS.lines().map { it.trim() }.filter { it.isNotEmpty() } }
         val useSerial = prefs.getBoolean(PrefsHelper.KEY_COVER_URLS_SERIAL, true)
 
         Thread {
@@ -673,7 +674,7 @@ class MainActivity : Activity() {
 
     private fun refreshStatusLine() {
         val prefs = PrefsHelper.prefs(this)
-        val rendererIdx = prefs.getInt(PrefsHelper.KEY_RENDERER, NativeLib.RENDERER_AUTO)
+        val rendererIdx = prefs.getInt(PrefsHelper.KEY_RENDERER, NativeLib.RENDERER_VULKAN)
         val renderer = when (rendererIdx) {
             NativeLib.RENDERER_VULKAN -> "VK"
             NativeLib.RENDERER_OPENGL_ES -> "GL"
@@ -910,7 +911,7 @@ class MainActivity : Activity() {
 
         Thread {
             val rawList = try {
-                NativeLib.nativeGetGameAchievements(game.achievementsGameId, game.achievementsHash)
+                NativeLib.nativeGetGameAchievements(game.achievementsGameId, game.achievementsHash, game.path)
             } catch (_: Throwable) {
                 emptyArray()
             }
@@ -1125,12 +1126,22 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         when (requestCode) {
             REQUEST_PICK_FOLDER -> {
-                val resolved = resolveTreeUriToPath(uri)
+                val resolved = PrefsHelper.resolveTreeUriToPath(this, uri)
                 if (resolved != null) {
                     val dirs = PrefsHelper.getGameDirs(this)
                     dirs.add(resolved)
                     PrefsHelper.setGameDirs(this, dirs)
-                    Toast.makeText(this, "Pasta adicionada: $resolved", Toast.LENGTH_SHORT).show()
+                    val dir = File(resolved)
+                    if (!Environment.isExternalStorageManager() || !dir.canRead() || dir.listFiles() == null) {
+                        Toast.makeText(
+                            this,
+                            "Pasta adicionada, mas sem permissão de leitura. Conceda Acesso a Todos os Arquivos.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        checkStoragePermission()
+                    } else {
+                        Toast.makeText(this, "Pasta adicionada: $resolved", Toast.LENGTH_SHORT).show()
+                    }
                     scanGames(invalidateCache = true)
                 } else {
                     Toast.makeText(this, "Não foi possível resolver o caminho da pasta", Toast.LENGTH_LONG).show()
@@ -1218,18 +1229,6 @@ class MainActivity : Activity() {
                 null
             }
         }.sortedBy { it.title.lowercase(Locale.ROOT) }
-    }
-
-    private fun resolveTreeUriToPath(treeUri: Uri): String? {
-        val docId = DocumentsContract.getTreeDocumentId(treeUri) ?: return null
-        val split = docId.split(':')
-        val type = split.getOrNull(0) ?: return null
-        val rel = split.getOrNull(1).orEmpty()
-        return if (type.equals("primary", ignoreCase = true)) {
-            if (rel.isEmpty()) "/storage/emulated/0" else "/storage/emulated/0/$rel"
-        } else {
-            if (rel.isEmpty()) "/storage/$type" else "/storage/$type/$rel"
-        }
     }
 
     private fun queryDisplayName(uri: Uri): String? {

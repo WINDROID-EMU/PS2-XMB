@@ -117,6 +117,11 @@ namespace Achievements
 	/// only reads; no session starts. Empty when signed out or on any failure. Blocks on the network.
 	std::string GetGameSetsJSONForHash(const std::string& hash);
 
+	/// Fetches all achievements and the signed-in user's unlock state for a game identified by
+	/// its disc hash. Returns JSON: {"gameId":int,"items":[{"id","title","description","points",
+	/// "unlocked","hardcore","badge_url"}]}. Empty on failure or when signed out. Blocks on network.
+	std::string GetGameAchievementsJSONForHash(const std::string& hash);
+
 	/// Returns true if the current game has any achievements or leaderboards.
 	bool HasAchievementsOrLeaderboards();
 

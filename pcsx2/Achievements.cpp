@@ -35,6 +35,7 @@
 #include "IconsPromptFont.h"
 #include "fmt/format.h"
 #include "rc_api_runtime.h"
+#include "rc_api_user.h"
 #include "rc_client.h"
 
 #include <algorithm>
@@ -43,6 +44,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <unordered_set>
 #include <limits>
 #include <map>
 #include <optional>
@@ -493,6 +495,151 @@ std::string Achievements::GetGameSetsJSONForHash(const std::string& hash)
 		}
 		out += "]}";
 	}
+	rc_api_destroy_fetch_game_sets_response(&response);
+	return out;
+}
+
+std::string Achievements::GetGameAchievementsJSONForHash(const std::string& hash)
+{
+	const std::string username = Host::GetBaseStringSettingValue("Achievements", "Username");
+	const std::string api_token = Host::GetStringSettingValue("Achievements", "Token");
+	if (hash.empty() || username.empty() || api_token.empty())
+		return {};
+	const std::string custom_host = Host::GetBaseStringSettingValue("Achievements", "Host", "");
+
+	rc_api_host_t host = {};
+	host.host = custom_host.empty() ? nullptr : custom_host.c_str();
+	rc_api_fetch_game_sets_request_t params = {};
+	params.username = username.c_str();
+	params.api_token = api_token.c_str();
+	params.game_hash = hash.c_str();
+	rc_api_request_t request;
+	if (rc_api_init_fetch_game_sets_request_hosted(&request, &params, &host) != RC_OK)
+	{
+		rc_api_destroy_request(&request);
+		return {};
+	}
+
+	std::unique_ptr<HTTPDownloader> http = HTTPDownloader::Create(ServerUserAgent(nullptr));
+	if (!http)
+	{
+		rc_api_destroy_request(&request);
+		return {};
+	}
+	http->SetTimeout(SERVER_CALL_TIMEOUT);
+
+	s32 status = HTTPDownloader::HTTP_STATUS_ERROR;
+	std::string body;
+	http->CreatePostRequest(request.url, request.post_data,
+		[&status, &body](s32 status_code, const std::string&, HTTPDownloader::Request::Data data) {
+			status = status_code;
+			body.assign(reinterpret_cast<const char*>(data.data()), data.size());
+		});
+	http->WaitForAllRequests();
+	rc_api_destroy_request(&request);
+	if (status != HTTPDownloader::HTTP_STATUS_OK)
+		return {};
+
+	rc_api_server_response_t server_response = {};
+	server_response.body = body.data();
+	server_response.body_length = body.size();
+	server_response.http_status_code = status;
+	rc_api_fetch_game_sets_response_t response;
+	if (rc_api_process_fetch_game_sets_server_response(&response, &server_response) != RC_OK ||
+		!response.response.succeeded || response.num_sets == 0)
+	{
+		rc_api_destroy_fetch_game_sets_response(&response);
+		return {};
+	}
+
+	u32 primary_game_id = response.sets[0].game_id;
+	std::vector<u32> game_ids;
+	for (u32 i = 0; i < response.num_sets; i++)
+	{
+		const rc_api_achievement_set_definition_t& set = response.sets[i];
+		if (set.type == RC_ACHIEVEMENT_SET_TYPE_CORE)
+			primary_game_id = set.game_id;
+		if (std::find(game_ids.begin(), game_ids.end(), set.game_id) == game_ids.end())
+			game_ids.push_back(set.game_id);
+	}
+
+	std::unordered_set<u32> softcore_unlocked;
+	std::unordered_set<u32> hardcore_unlocked;
+	for (u32 gid : game_ids)
+	{
+		for (u32 hc = 0; hc <= 1; hc++)
+		{
+			rc_api_fetch_user_unlocks_request_t uparams = {};
+			uparams.username = username.c_str();
+			uparams.api_token = api_token.c_str();
+			uparams.game_id = gid;
+			uparams.hardcore = hc;
+			rc_api_request_t ureq;
+			if (rc_api_init_fetch_user_unlocks_request_hosted(&ureq, &uparams, &host) != RC_OK)
+			{
+				rc_api_destroy_request(&ureq);
+				continue;
+			}
+			s32 ustatus = HTTPDownloader::HTTP_STATUS_ERROR;
+			std::string ubody;
+			http->CreatePostRequest(ureq.url, ureq.post_data,
+				[&ustatus, &ubody](s32 status_code, const std::string&, HTTPDownloader::Request::Data data) {
+					ustatus = status_code;
+					ubody.assign(reinterpret_cast<const char*>(data.data()), data.size());
+				});
+			http->WaitForAllRequests();
+			rc_api_destroy_request(&ureq);
+			if (ustatus != HTTPDownloader::HTTP_STATUS_OK)
+				continue;
+
+			rc_api_server_response_t uresp_raw = {};
+			uresp_raw.body = ubody.data();
+			uresp_raw.body_length = ubody.size();
+			uresp_raw.http_status_code = ustatus;
+			rc_api_fetch_user_unlocks_response_t uresp;
+			if (rc_api_process_fetch_user_unlocks_server_response(&uresp, &uresp_raw) == RC_OK &&
+				uresp.response.succeeded)
+			{
+				auto& target = (hc != 0) ? hardcore_unlocked : softcore_unlocked;
+				for (u32 k = 0; k < uresp.num_achievement_ids; k++)
+					target.insert(uresp.achievement_ids[k]);
+			}
+			rc_api_destroy_fetch_user_unlocks_response(&uresp);
+		}
+	}
+
+	std::string out;
+	out.reserve(4096);
+	out += fmt::format("{{\"gameId\":{},\"items\":[", primary_game_id);
+	bool first = true;
+	for (u32 i = 0; i < response.num_sets; i++)
+	{
+		const rc_api_achievement_set_definition_t& set = response.sets[i];
+		for (u32 a = 0; a < set.num_achievements; a++)
+		{
+			const rc_api_achievement_definition_t& ach = set.achievements[a];
+			if (ach.category != RC_ACHIEVEMENT_CATEGORY_CORE)
+				continue;
+			const bool is_hc = hardcore_unlocked.count(ach.id) > 0;
+			const bool is_unlocked = is_hc || softcore_unlocked.count(ach.id) > 0;
+			const char* badge = is_unlocked
+				? (ach.badge_url ? ach.badge_url : "")
+				: (ach.badge_locked_url ? ach.badge_locked_url : (ach.badge_url ? ach.badge_url : ""));
+
+			if (!first)
+				out += ',';
+			first = false;
+			out += fmt::format("{{\"id\":{},\"points\":{},\"unlocked\":{},\"hardcore\":{},\"title\":",
+				ach.id, ach.points, is_unlocked ? "true" : "false", is_hc ? "true" : "false");
+			AppendJsonString(out, ach.title ? ach.title : "");
+			out += ",\"description\":";
+			AppendJsonString(out, ach.description ? ach.description : "");
+			out += ",\"badge_url\":";
+			AppendJsonString(out, badge);
+			out += '}';
+		}
+	}
+	out += "]}";
 	rc_api_destroy_fetch_game_sets_response(&response);
 	return out;
 }

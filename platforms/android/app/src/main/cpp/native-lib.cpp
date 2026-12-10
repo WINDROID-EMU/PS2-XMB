@@ -709,6 +709,14 @@ Java_kr_co_iefriends_pcsx2_NativeApp_getAchievementSetsForHash(JNIEnv* env, jcla
 
 extern "C"
 JNIEXPORT jstring JNICALL
+Java_kr_co_iefriends_pcsx2_NativeApp_getGameAchievementsForHash(JNIEnv* env, jclass, jstring p_hash) {
+    const std::string hash = GetJavaString(env, p_hash);
+    const std::string json = Achievements::GetGameAchievementsJSONForHash(hash);
+    return env->NewStringUTF(json.c_str());
+}
+
+extern "C"
+JNIEXPORT jstring JNICALL
 Java_kr_co_iefriends_pcsx2_NativeApp_getGameTitle(JNIEnv *env, jclass clazz,
                                                   jstring p_szpath) {
     std::string _szPath = GetJavaString(env, p_szpath);

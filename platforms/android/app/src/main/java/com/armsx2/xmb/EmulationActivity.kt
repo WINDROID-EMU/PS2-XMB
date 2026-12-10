@@ -134,7 +134,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         val prefs = PrefsHelper.prefs(this)
         resolutionScale = prefs.getInt(PrefsHelper.KEY_RES_SCALE, 1)
         textureFilterIndex = prefs.getInt(PrefsHelper.KEY_TEX_FILTER, 0)
-        aspectRatioIndex = prefs.getInt(PrefsHelper.KEY_ASPECT_RATIO, 1)
+        aspectRatioIndex = prefs.getInt(PrefsHelper.KEY_ASPECT_RATIO, 0)
         pgxpEnabled = prefs.getBoolean(PrefsHelper.KEY_PGXP, false)
         widescreenHack = prefs.getBoolean(PrefsHelper.KEY_WIDESCREEN, false)
         trueColor = prefs.getBoolean(PrefsHelper.KEY_TRUE_COLOR, true)
@@ -209,7 +209,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         val prefs = PrefsHelper.prefs(this)
         achievementsEnabled = prefs.getBoolean(PrefsHelper.KEY_ACHIEVEMENTS_ENABLED, false)
         val newWidescreen = prefs.getBoolean(PrefsHelper.KEY_WIDESCREEN, false)
-        val newAspectRatio = prefs.getInt(PrefsHelper.KEY_ASPECT_RATIO, 1)
+        val newAspectRatio = prefs.getInt(PrefsHelper.KEY_ASPECT_RATIO, 0)
         if (newWidescreen != widescreenHack || newAspectRatio != aspectRatioIndex) {
             widescreenHack = newWidescreen
             aspectRatioIndex = newAspectRatio
