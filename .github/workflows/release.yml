@@ -31,13 +31,16 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android NDK 29.0.14206865 and CMake
         run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools:$PATH"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "ndk;29.0.14206865" "cmake;3.22.1" "platforms;android-36" "build-tools;35.0.0"
+          sdkmanager "ndk;29.0.14206865" "cmake;3.22.1" "build-tools;35.0.0"
+          sdkmanager "platforms;android-37" || sdkmanager "platforms;android-36"
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
