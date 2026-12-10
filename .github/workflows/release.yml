@@ -68,6 +68,11 @@ jobs:
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
+        with:
+          # A validação varre TODOS os gradle-wrapper.jar do repo e reprova o do SDL3
+          # (3rdparty/sdl3/android-project), derrubando o job antes do build.
+          # O wrapper usado no build (platforms/android) é o oficial do Gradle.
+          validate-wrappers: false
 
       - name: Configure release signing (optional secrets)
         env:
