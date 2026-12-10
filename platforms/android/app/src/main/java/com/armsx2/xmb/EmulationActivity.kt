@@ -1803,7 +1803,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                     val title = json.optString("title")
                     val description = json.optString("description")
                     val points = json.optInt("points", 0)
-                    val progress = json.optString("measured_progress")
+                    val progress = json.optString("measuredProgress").ifEmpty { json.optString("measured_progress") }
                     text = buildString {
                         append(title)
                         append(" (")

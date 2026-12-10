@@ -29,6 +29,8 @@ object NativeLib {
     private var fastForwardEnabled = false
     private var turboEnabled = false
     private var cheatsEnabled = false
+    @Volatile private var achievementsLoginInProgress = false
+    @Volatile private var achievementsLoginError = ""
     private val scannedSerials = mutableSetOf<String>()
 
     // Button indices (matching XMB frontend / ControllerLayout / InputMapping)
@@ -865,18 +867,29 @@ object NativeLib {
         NativeApp.setAchievementsOption("Enabled", enabled)
         NativeApp.setHardcoreMode(hardcoreMode)
         NativeApp.setAchievementsOption("Notifications", notifications)
-        NativeApp.setAchievementsOption("LeaderboardTracker", leaderboardNotifications)
+        NativeApp.setAchievementsOption("LeaderboardNotifications", leaderboardNotifications)
         NativeApp.setAchievementsOption("SoundEffects", soundEffects)
     }
 
     fun nativeAchievementsLogin(username: String, password: String) {
         if (NativeApp.hasNoNativeBinary) return
+        achievementsLoginInProgress = true
+        achievementsLoginError = ""
         Thread {
-            NativeApp.loginAchievements(username, password)
+            try {
+                val err = NativeApp.loginAchievements(username, password)
+                achievementsLoginError = err.orEmpty()
+            } catch (t: Throwable) {
+                achievementsLoginError = t.message ?: "Login failed."
+            } finally {
+                achievementsLoginInProgress = false
+            }
         }.start()
     }
 
     fun nativeAchievementsLogout() {
+        achievementsLoginInProgress = false
+        achievementsLoginError = ""
         if (NativeApp.hasNoNativeBinary) return
         NativeApp.logoutAchievements()
     }
@@ -891,16 +904,29 @@ object NativeLib {
         if (jsonStr.isNullOrEmpty()) return emptyArray()
         return try {
             val obj = JSONObject(jsonStr)
+            val active = obj.optBoolean("active", false)
             val loggedIn = if (obj.optBoolean("loggedIn", false)) "1" else "0"
-            val user = obj.optString("username", "")
-            val points = obj.optInt("points", 0).toString()
+            val user = obj.optString("userName", "")
+            val score = obj.optInt("score", -1)
+            val points = if (score >= 0) score.toString() else "0"
+            val scScore = obj.optInt("softcoreScore", -1)
+            val softcorePoints = if (scScore >= 0) scScore.toString() else "0"
+            val gameTitle = if (active) {
+                nativeGetRunningGameInfo().getOrNull(1).orEmpty()
+            } else {
+                ""
+            }
             arrayOf(
-                if (obj.optBoolean("enabled", false)) "1" else "0",
+                if (active) "1" else "0",
                 if (obj.optBoolean("hardcore", false)) "1" else "0",
                 loggedIn,
                 user,
                 points,
-                "0", "0", "0", "0", "0", "0", "0", "0", "0",
+                softcorePoints,
+                gameTitle,
+                "0", "0", "0", "0", "0",
+                if (achievementsLoginInProgress) "1" else "0",
+                achievementsLoginError,
                 if (user.isNotEmpty()) "1" else "0"
             )
         } catch (_: Throwable) {
@@ -918,17 +944,11 @@ object NativeLib {
         if (jsonStr.isNullOrEmpty()) return emptyArray()
         return try {
             val obj = JSONObject(jsonStr)
-            val arr = obj.optJSONArray("achievements") ?: JSONArray()
+            val arr = obj.optJSONArray("items") ?: JSONArray()
             val out = mutableListOf<String>()
             for (i in 0 until arr.length()) {
                 val a = arr.optJSONObject(i) ?: continue
-                val id = a.optInt("id", 0)
-                val title = a.optString("title", "")
-                val desc = a.optString("description", "")
-                val pts = a.optInt("points", 0)
-                val unlocked = if (a.optBoolean("unlocked", false)) "1" else "0"
-                val badge = a.optString("badgeUrl", "")
-                out.add("$id\t$title\t$desc\t$pts\t$unlocked\t$badge")
+                out.add(a.toString())
             }
             out.toTypedArray()
         } catch (_: Throwable) {
