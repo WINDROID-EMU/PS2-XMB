@@ -1892,6 +1892,13 @@ extern "C"
 JNIEXPORT void JNICALL
 Java_kr_co_iefriends_pcsx2_NativeApp_setEnableCheats(JNIEnv *env, jclass clazz,
                                                      jboolean p_isonoff) {
+    const bool enabled = (p_isonoff == JNI_TRUE);
+    Host::SetBaseBoolSettingValue("EmuCore", "EnableCheats", enabled);
+    Host::RunOnCPUThread([enabled]() {
+        EmuConfig.EnableCheats = enabled;
+        if (VMManager::HasValidVM())
+            VMManager::ReloadPatches(true, true, true, true);
+    });
 }
 
 extern "C"

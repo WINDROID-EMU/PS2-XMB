@@ -502,7 +502,7 @@ object NativeLib {
             PrefsHelper.prefs(it).edit().putBoolean("cheats_master_enabled", enabled).apply()
         }
         if (!NativeApp.hasNoNativeBinary) {
-            NativeApp.setSetting("EmuCore", "EnableCheats", "Bool", enabled.toString())
+            NativeApp.setSetting("EmuCore", "EnableCheats", "bool", enabled.toString())
             NativeApp.commitSettings()
             if (enabled) {
                 val crc = getCurrentGameCrc()
@@ -804,6 +804,16 @@ object NativeLib {
     fun nativeSetCheatEnabled(name: String, enabled: Boolean, optionValue: Int) {
         val crc = getCurrentGameCrc()
         if (crc.isEmpty() || crc == "00000000") return
+        if (enabled && !nativeIsCheatsEnabled()) {
+            cheatsEnabled = true
+            appContext?.let {
+                PrefsHelper.prefs(it).edit().putBoolean("cheats_master_enabled", true).apply()
+            }
+            if (!NativeApp.hasNoNativeBinary) {
+                NativeApp.setSetting("EmuCore", "EnableCheats", "bool", "true")
+                NativeApp.commitSettings()
+            }
+        }
         val enabledSet = getEnabledCheatSet(crc)
         if (enabled) enabledSet.add(name) else enabledSet.remove(name)
         saveEnabledCheatSet(crc, enabledSet)
