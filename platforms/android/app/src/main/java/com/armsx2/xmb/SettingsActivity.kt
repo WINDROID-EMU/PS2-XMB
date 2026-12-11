@@ -691,7 +691,7 @@ class SettingsActivity : Activity() {
 
         items.add(listItem(
             "Filtro de Texturas", PrefsHelper.TEXTURE_FILTER_LABELS,
-            prefs.getInt(PrefsHelper.KEY_TEX_FILTER, 0)
+            prefs.getInt(PrefsHelper.KEY_TEX_FILTER, 1)
         ) { prefs.edit().putInt(PrefsHelper.KEY_TEX_FILTER, it).apply() })
 
         items.add(listItem(

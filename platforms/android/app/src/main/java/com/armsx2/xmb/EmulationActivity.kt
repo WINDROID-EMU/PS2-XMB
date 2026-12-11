@@ -12,6 +12,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -34,6 +35,8 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -67,7 +70,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     // Live-editable settings
     private var resolutionScale: Int = 1
-    private var textureFilterIndex: Int = 0
+    private var textureFilterIndex: Int = 1
     private var aspectRatioIndex: Int = 0
     private var pgxpEnabled: Boolean = false
     private var widescreenHack: Boolean = false
@@ -108,7 +111,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var xmbMenuList: XmbItemList
     private lateinit var pauseMenuNav: XmbGamepadNavigator
     private var pauseMenuItems: List<XmbItem> = emptyList()
-    private var netplayWifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private var editingControls: Boolean = false
     private var inputManager: InputManager? = null
     private var externalControllerConnected: Boolean = false
@@ -145,7 +147,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
 
         val prefs = PrefsHelper.prefs(this)
         resolutionScale = prefs.getInt(PrefsHelper.KEY_RES_SCALE, 1)
-        textureFilterIndex = prefs.getInt(PrefsHelper.KEY_TEX_FILTER, 0)
+        textureFilterIndex = prefs.getInt(PrefsHelper.KEY_TEX_FILTER, 1)
         aspectRatioIndex = prefs.getInt(PrefsHelper.KEY_ASPECT_RATIO, 0)
         pgxpEnabled = prefs.getBoolean(PrefsHelper.KEY_PGXP, false)
         widescreenHack = prefs.getBoolean(PrefsHelper.KEY_WIDESCREEN, false)
@@ -251,8 +253,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         super.onDestroy()
-        releaseNetplayWifiLock()
-        NativeLib.nativeNetplayLeave()
         inputManager?.unregisterInputDeviceListener(inputDeviceListener)
         stopAchievementPolling()
         stopFpsPolling()
@@ -1213,10 +1213,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             iconAsset = Xmb.ICON_DISC_INGAME) {
             showDiscSwitchDialog()
         })
-        items.add(XmbItem("Netplay LAN", "Host, conectar e status de sessão LAN", "NET", Xmb.ACCENT,
-            iconAsset = Xmb.ICON_UI) {
-            showNetplayDialog()
-        })
         items.add(XmbItem("Resetar Console", "Reiniciar o console emulado", "RESET", Xmb.PS1_CIRCLE,
             iconAsset = Xmb.ICON_RESET_INGAME) {
             NativeLib.nativeReset()
@@ -1233,258 +1229,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             finish()
         })
         return items
-    }
-
-    private fun acquireNetplayWifiLock() {
-        try {
-            if (netplayWifiLock?.isHeld == true) return
-            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager ?: return
-            val mode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-            } else {
-                @Suppress("DEPRECATION")
-                android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
-            }
-            val lock = wm.createWifiLock(mode, "ARMSX2:Netplay")
-            lock.setReferenceCounted(false)
-            lock.acquire()
-            netplayWifiLock = lock
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun releaseNetplayWifiLock() {
-        try {
-            if (netplayWifiLock?.isHeld == true) {
-                netplayWifiLock?.release()
-            }
-            netplayWifiLock = null
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun getLocalLanIpAddress(): String {
-        return try {
-            val interfaces = java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            for (intf in interfaces) {
-                if (!intf.isUp || intf.isLoopback) continue
-                for (addr in intf.inetAddresses.toList()) {
-                    if (!addr.isLoopbackAddress && addr is java.net.Inet4Address) {
-                        val ip = addr.hostAddress ?: continue
-                        if (!ip.startsWith("127.")) return ip
-                    }
-                }
-            }
-            "indisponível"
-        } catch (_: Exception) {
-            "indisponível"
-        }
-    }
-
-    private fun showNetplayDialog() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        val localIp = getLocalLanIpAddress()
-        val ipBanner = TextView(this).apply {
-            text = "Seu IP LAN: $localIp"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#58A6FF"))
-            setPadding(0, 0, 0, dp(4))
-        }
-        layout.addView(ipBanner)
-
-        val statusView = TextView(this).apply {
-            text = NativeLib.nativeNetplayGetStatus()
-            textSize = 12f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#B8C7DC"))
-            setPadding(0, 0, 0, dp(10))
-        }
-        layout.addView(statusView)
-
-        fun labeledInput(label: String, defaultText: String, hintText: String = ""): EditText {
-            layout.addView(TextView(this).apply {
-                text = label
-                textSize = 12f
-                setTextColor(Color.WHITE)
-            })
-            return XmbDialog.styleInput(this, EditText(this).apply {
-                if (defaultText.isNotEmpty()) setText(defaultText)
-                if (hintText.isNotEmpty()) hint = hintText
-                setSingleLine(true)
-            }).also {
-                XmbKeyboard.attach(it, label.trimEnd(':'))
-                layout.addView(it)
-            }
-        }
-
-        val portInput = labeledInput("Porta UDP (Host / Bind local):", "7000")
-        val delayInput = labeledInput("Input Delay (frames, 2..20):", "6")
-        val endpointInput = labeledInput(
-            "Endpoint do Host (IP:Porta para Guest):",
-            "",
-            "Aguardando Host na LAN ou digite IP:7000"
-        )
-        val sessionIdInput = labeledInput("Session ID (opcional, hex ou decimal):", "")
-
-        fun parseSessionId(): Int {
-            val raw = sessionIdInput.text.toString().trim()
-            if (raw.isEmpty()) return 0
-            return try {
-                if (raw.startsWith("0x", ignoreCase = true)) {
-                    raw.substring(2).toLong(16).toInt()
-                } else {
-                    raw.toInt()
-                }
-            } catch (_: NumberFormatException) {
-                0
-            }
-        }
-
-        val hostBtn = TextView(this).apply {
-            text = "Iniciar Host LAN"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = pillDrawable(Color.parseColor("#2A4D8F"), Color.parseColor("#58A6FF"))
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            setOnClickListener {
-                val port = portInput.text.toString().trim().toIntOrNull() ?: 7000
-                val delay = delayInput.text.toString().trim().toIntOrNull() ?: 6
-                acquireNetplayWifiLock()
-                val ok = NativeLib.nativeNetplayStartHostWithId(port, delay, parseSessionId())
-                if (ok && localIp.count { it == '.' } == 3) {
-                    NativeLib.nativeNetplayAnnounceLan("$localIp:$port")
-                } else if (!ok) {
-                    releaseNetplayWifiLock()
-                }
-                statusView.text = NativeLib.nativeNetplayGetStatus()
-                XmbToast.show(
-                    this@EmulationActivity,
-                    if (ok) "Host LAN iniciado em $localIp:$port" else "Falha ao iniciar Host LAN",
-                    Xmb.ICON_UI
-                )
-            }
-        }
-        layout.addView(hostBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-            topMargin = dp(10)
-        })
-
-        val joinBtn = TextView(this).apply {
-            text = "Conectar ao Host (Guest)"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = pillDrawable(Color.parseColor("#244A3A"), Color.parseColor("#4EC98B"))
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            setOnClickListener {
-                val endpoint = endpointInput.text.toString().trim()
-                if (endpoint.isEmpty()) {
-                    XmbToast.show(
-                        this@EmulationActivity,
-                        "Aguarde encontrar o Host na LAN ou digite IP:Porta",
-                        Xmb.ICON_UI
-                    )
-                    return@setOnClickListener
-                }
-                val bindPort = portInput.text.toString().trim().toIntOrNull() ?: 0
-                val delay = delayInput.text.toString().trim().toIntOrNull() ?: 6
-                acquireNetplayWifiLock()
-                val ok = NativeLib.nativeNetplayJoinHostWithId(endpoint, bindPort, delay, parseSessionId())
-                if (!ok) releaseNetplayWifiLock()
-                statusView.text = NativeLib.nativeNetplayGetStatus()
-                XmbToast.show(
-                    this@EmulationActivity,
-                    if (ok) "Conectando a $endpoint" else "Falha ao conectar em $endpoint",
-                    Xmb.ICON_UI
-                )
-            }
-        }
-        layout.addView(joinBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-            topMargin = dp(8)
-        })
-
-        val refreshBtn = TextView(this).apply {
-            text = "Atualizar Status"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = pillDrawable(Color.parseColor("#243040"), Color.parseColor("#8FA0B8"))
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            setOnClickListener {
-                NativeLib.nativeNetplayPump()
-                statusView.text = NativeLib.nativeNetplayGetStatus()
-            }
-        }
-        layout.addView(refreshBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-            topMargin = dp(8)
-        })
-
-        val leaveBtn = TextView(this).apply {
-            text = "Encerrar Sessão Netplay"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = pillDrawable(Color.parseColor("#4A2B2B"), Color.parseColor("#E06C75"))
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            setOnClickListener {
-                NativeLib.nativeNetplayLeave()
-                releaseNetplayWifiLock()
-                statusView.text = NativeLib.nativeNetplayGetStatus()
-                XmbToast.show(this@EmulationActivity, "Sessão encerrada", Xmb.ICON_UI)
-            }
-        }
-        layout.addView(leaveBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-            topMargin = dp(8)
-        })
-
-        val scroll = ScrollView(this).apply { addView(layout) }
-        val dialog = XmbDialog.show(
-            activity = this,
-            title = "Netplay LAN",
-            iconAsset = Xmb.ICON_UI,
-            customContent = scroll,
-            secondaryLabel = "Fechar",
-            onSecondary = null,
-            onCancel = null
-        )
-
-        val pollHandler = Handler(Looper.getMainLooper())
-        var autoFilledEndpoint = false
-        val pollTask = object : Runnable {
-            override fun run() {
-                if (!dialog.isShowing) return
-                NativeLib.nativeNetplayPump()
-                val status = NativeLib.nativeNetplayGetStatus()
-                statusView.text = status
-                if (status.contains("running=1")) {
-                    ipBanner.text = "Seu IP LAN: $localIp • CONECTADO!"
-                    ipBanner.setTextColor(Color.parseColor("#4EC98B"))
-                } else if (status == "idle" || status.startsWith("error")) {
-                    val discovered = NativeLib.nativeNetplayDiscoverLanHost()
-                    if (discovered.isNotEmpty()) {
-                        ipBanner.text = "Seu IP LAN: $localIp • Host encontrado: $discovered"
-                        ipBanner.setTextColor(Color.parseColor("#4EC98B"))
-                        if (!autoFilledEndpoint && endpointInput.text.toString().trim().isEmpty()) {
-                            endpointInput.setText(discovered)
-                            autoFilledEndpoint = true
-                        }
-                    }
-                }
-                pollHandler.postDelayed(this, 300)
-            }
-        }
-        pollHandler.postDelayed(pollTask, 300)
-        dialog.setOnDismissListener {
-            pollHandler.removeCallbacks(pollTask)
-        }
     }
 
     private fun showDiscSwitchDialog() {
@@ -1505,10 +1249,14 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
+        val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
 
         lateinit var dialog: Dialog
 
         for (slot in 1..5) {
+            val timestamp = NativeLib.nativeGetSaveStateTimestamp(slot)
+            val hasSave = timestamp != null
+
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1520,7 +1268,22 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.WHITE)
             }
-            row.addView(label, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            row.addView(label, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+
+            val infoLabel = TextView(this).apply {
+                text = if (timestamp != null) dateFormat.format(Date(timestamp)) else "Vazio"
+                textSize = 12f
+                typeface = Xmb.regular(this@EmulationActivity)
+                setTextColor(
+                    if (hasSave) Color.parseColor("#8AC4FF") else Color.parseColor("#7A8699")
+                )
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            row.addView(infoLabel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                leftMargin = dp(10)
+                rightMargin = dp(8)
+            })
 
             val saveBtn = TextView(this).apply {
                 text = "Salvar"
@@ -1545,6 +1308,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 textSize = 13f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.WHITE)
+                alpha = if (hasSave) 1f else 0.5f
                 background = pillDrawable(Color.parseColor("#243040"), Color.parseColor("#8FA0B8"))
                 setPadding(dp(14), dp(7), dp(14), dp(7))
                 setOnClickListener {

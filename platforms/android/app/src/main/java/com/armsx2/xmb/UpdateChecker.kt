@@ -3,13 +3,19 @@ package com.armsx2.xmb
 import com.armsx2.BuildConfig
 import android.app.Activity
 import android.app.Dialog
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageInstaller
 import android.graphics.Color
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -38,7 +44,7 @@ object UpdateChecker {
 
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 20_000
-    private const val PREF_LAST_NOTIFIED_BUILD = "last_notified_update_build"
+    private const val PREF_LAST_NOTIFIED_TAG = "last_notified_update_tag"
     private const val GITHUB_REPO = "WINDROID-EMU/PS2-XMB"
 
     private data class ReleaseInfo(
@@ -63,8 +69,7 @@ object UpdateChecker {
         Thread {
             try {
                 val release = fetchLatestRelease()
-                val localBuild = BuildConfig.VERSION_CODE
-                val hasUpdate = release != null && release.buildNumber > localBuild
+                val hasUpdate = release != null && isNewerRelease(release)
 
                 if (!hasUpdate) {
                     if (manual) {
@@ -87,10 +92,10 @@ object UpdateChecker {
                 val latestRelease = release!!
                 if (!manual) {
                     val prefs = PrefsHelper.prefs(activity)
-                    val lastNotified = prefs.getInt(PREF_LAST_NOTIFIED_BUILD, 0)
-                    if (latestRelease.buildNumber <= lastNotified)
+                    val lastNotified = prefs.getString(PREF_LAST_NOTIFIED_TAG, "") ?: ""
+                    if (lastNotified == latestRelease.tagName)
                         return@Thread
-                    prefs.edit().putInt(PREF_LAST_NOTIFIED_BUILD, latestRelease.buildNumber).apply()
+                    prefs.edit().putString(PREF_LAST_NOTIFIED_TAG, latestRelease.tagName).apply()
                 }
 
                 activity.runOnUiThread {
@@ -419,11 +424,12 @@ object UpdateChecker {
                 }
 
                 activity.runOnUiThread {
-                    if (dialog.isShowing)
-                        dialog.dismiss()
-                    if (!activity.isFinishing && !activity.isDestroyed)
-                        launchApkInstaller(activity, targetFile)
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        progressBar.isIndeterminate = true
+                        statusText.text = "Instalando atualização pelo app..."
+                    }
                 }
+                installApkInApp(activity, targetFile, dialog)
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     if (dialog.isShowing)
@@ -497,6 +503,157 @@ object UpdateChecker {
             throw IllegalStateException("Muitos redirecionamentos")
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    private fun isNewerRelease(release: ReleaseInfo): Boolean {
+        val remoteParts = parseVersionParts(release.tagName)
+        val localParts = parseVersionParts(BuildConfig.VERSION_NAME)
+        if (remoteParts.isNotEmpty() && localParts.isNotEmpty()) {
+            val maxLen = maxOf(remoteParts.size, localParts.size)
+            for (i in 0 until maxLen) {
+                val r = remoteParts.getOrElse(i) { 0 }
+                val l = localParts.getOrElse(i) { 0 }
+                if (r != l)
+                    return r > l
+            }
+            return false
+        }
+        return release.buildNumber > BuildConfig.VERSION_CODE
+    }
+
+    private fun parseVersionParts(raw: String): List<Int> =
+        Regex("\\d+").findAll(raw).mapNotNull { it.value.toIntOrNull() }.toList()
+
+    private fun installApkInApp(activity: Activity, apkFile: File, progressDialog: Dialog) {
+        val appContext = activity.applicationContext
+        val packageInstaller = appContext.packageManager.packageInstaller
+        var session: PackageInstaller.Session? = null
+        var receiver: BroadcastReceiver? = null
+
+        try {
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(appContext.packageName)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    setPackageSource(PackageInstaller.PACKAGE_SOURCE_OTHER)
+                }
+            }
+
+            val sessionId = packageInstaller.createSession(params)
+            val action = "${appContext.packageName}.ACTION_UPDATE_INSTALL_STATUS.$sessionId"
+
+            receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+                    if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                        val confirmIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                        }
+                        if (confirmIntent != null) {
+                            activity.runOnUiThread {
+                                if (!activity.isFinishing && !activity.isDestroyed) {
+                                    activity.startActivity(confirmIntent)
+                                } else {
+                                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    appContext.startActivity(confirmIntent)
+                                }
+                            }
+                        }
+                        return
+                    }
+
+                    runCatching { appContext.unregisterReceiver(this) }
+
+                    activity.runOnUiThread {
+                        if (progressDialog.isShowing)
+                            progressDialog.dismiss()
+                        if (activity.isFinishing || activity.isDestroyed)
+                            return@runOnUiThread
+
+                        when (status) {
+                            PackageInstaller.STATUS_SUCCESS -> {
+                                apkFile.delete()
+                                XmbToast.show(
+                                    activity,
+                                    "ARMSX2 atualizado com sucesso!",
+                                    Xmb.ICON_UPDATE_CHECK,
+                                    longDuration = true
+                                )
+                            }
+                            PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                                XmbToast.show(activity, "Atualização cancelada.", Xmb.ICON_UPDATE_CHECK)
+                            }
+                            PackageInstaller.STATUS_FAILURE_CONFLICT -> {
+                                XmbDialog.show(
+                                    activity = activity,
+                                    title = "Assinatura Incompatível",
+                                    iconAsset = Xmb.ICON_UPDATE_CHECK,
+                                    message = "A versão instalada atualmente foi assinada com uma chave diferente desta atualização.\n\n" +
+                                        "Desinstale a versão antiga apenas esta vez para passar a receber atualizações diretas pelo app.",
+                                    primaryLabel = "Tentar Instalador",
+                                    onPrimary = { launchApkInstaller(activity, apkFile) },
+                                    secondaryLabel = "Fechar"
+                                )
+                            }
+                            else -> {
+                                val detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                                    ?.takeIf { it.isNotBlank() } ?: "Código de erro $status"
+                                XmbDialog.show(
+                                    activity = activity,
+                                    title = "Falha na Instalação",
+                                    iconAsset = Xmb.ICON_UPDATE_CHECK,
+                                    message = "Não foi possível concluir a atualização pelo app.\n\nDetalhe: $detail",
+                                    primaryLabel = "Abrir Instalador",
+                                    onPrimary = { launchApkInstaller(activity, apkFile) },
+                                    secondaryLabel = "Fechar"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val filter = IntentFilter(action)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                appContext.registerReceiver(receiver, filter)
+            }
+
+            session = packageInstaller.openSession(sessionId)
+            apkFile.inputStream().use { input ->
+                session.openWrite("base.apk", 0, apkFile.length()).use { output ->
+                    input.copyTo(output)
+                    session.fsync(output)
+                }
+            }
+
+            val callbackIntent = Intent(action).setPackage(appContext.packageName)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            val pendingIntent = PendingIntent.getBroadcast(appContext, sessionId, callbackIntent, flags)
+
+            session.commit(pendingIntent.intentSender)
+            session.close()
+            session = null
+        } catch (e: Exception) {
+            runCatching { session?.abandon() }
+            if (receiver != null) {
+                runCatching { appContext.unregisterReceiver(receiver) }
+            }
+            activity.runOnUiThread {
+                if (progressDialog.isShowing)
+                    progressDialog.dismiss()
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    launchApkInstaller(activity, apkFile)
+                }
+            }
         }
     }
 

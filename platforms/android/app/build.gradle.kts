@@ -167,6 +167,12 @@ android {
             keyAlias = armsx2SigningProperty("keyAlias")
             keyPassword = armsx2SigningProperty("keyPassword")
         }
+        create("ciFallback") {
+            storeFile = rootProject.file("signing/ci-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     // The SDK's .so comes from the private directory, never from the repository.
@@ -201,10 +207,10 @@ android {
             // without a separate signing config. NOT for distribution — the debug
             // keystore is well-known and not secure for Play Store uploads.
             // Replace with a real release signingConfig before publishing.
-            signingConfig = if (armsx2PlaySigningReady) {
-                signingConfigs.getByName("playRelease")
-            } else {
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                armsx2PlaySigningReady -> signingConfigs.getByName("playRelease")
+                rootProject.file("signing/ci-debug.keystore").isFile -> signingConfigs.getByName("ciFallback")
+                else -> signingConfigs.getByName("debug")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

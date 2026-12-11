@@ -396,6 +396,14 @@ object NativeLib {
         NativeApp.loadStateFromSlot(slot)
     }
 
+    fun nativeGetSaveStateTimestamp(slot: Int): Long? {
+        if (NativeApp.hasNoNativeBinary) return null
+        val path = runCatching { NativeApp.getGamePathSlot(slot) }.getOrNull() ?: return null
+        if (path.isBlank()) return null
+        val file = File(path)
+        return if (file.isFile && file.lastModified() > 0L) file.lastModified() else null
+    }
+
     fun nativeUndoLoadState() {
         // Not directly exposed on PS2 NativeApp
     }
@@ -437,11 +445,11 @@ object NativeLib {
         if (NativeApp.hasNoNativeBinary) return
         NativeApp.renderUpscalemultiplier(resolutionScale.toFloat())
         NativeApp.setAspectRatio(aspectRatioIndex)
-        NativeApp.setSetting("EmuCore", "EnableWideScreenPatches", "Bool", widescreenHack.toString())
-        NativeApp.setSetting("EmuCore/GS", "filter", "Int", textureFilterIndex.toString())
+        NativeApp.setSetting("EmuCore", "EnableWideScreenPatches", "bool", widescreenHack.toString())
+        NativeApp.setSetting("EmuCore/GS", "filter", "int", textureFilterIndex.toString())
         NativeApp.setSetting("EmuCore/GS", "OsdShowFPS", "bool", "false")
         NativeApp.setSetting("EmuCore/GS", "OsdShowSpeed", "bool", "false")
-        NativeApp.setSetting("EmuCore/GS", "UserHacks_HalfPixelOffset", "Int", downsampleMode.toString())
+        NativeApp.setSetting("EmuCore/GS", "UserHacks_HalfPixelOffset", "int", downsampleMode.toString())
         NativeApp.commitSettings()
     }
 

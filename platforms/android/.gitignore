@@ -21,6 +21,7 @@ armsx2_keystore.properties
 armsx2_release.jks
 *.jks
 *.keystore
+!signing/ci-debug.keystore
 armsx2_signing_lineage.bin
 *.profdata
 # built release artifacts
@@ -41,6 +42,7 @@ armsx2_keystore.properties
 armsx2_release.jks
 *.jks
 *.keystore
+!signing/ci-debug.keystore
 armsx2_signing_lineage.bin
 *.profdata
 # built release artifacts

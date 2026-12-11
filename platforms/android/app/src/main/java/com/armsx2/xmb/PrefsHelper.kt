@@ -250,7 +250,7 @@ object PrefsHelper {
         val audioVolume = p.getInt(KEY_AUDIO_VOLUME, 100)
         val audioMuted = p.getBoolean(KEY_AUDIO_MUTED, false)
         val resScale = p.getInt(KEY_RES_SCALE, 1)
-        val texFilter = p.getInt(KEY_TEX_FILTER, 0)
+        val texFilter = p.getInt(KEY_TEX_FILTER, 1)
         val aspectRatio = p.getInt(KEY_ASPECT_RATIO, 0)
         val pgxp = p.getBoolean(KEY_PGXP, false)
         val widescreen = p.getBoolean(KEY_WIDESCREEN, false)
