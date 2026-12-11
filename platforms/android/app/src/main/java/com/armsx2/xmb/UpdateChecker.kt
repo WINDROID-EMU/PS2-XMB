@@ -31,7 +31,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Checks GitHub Releases for a newer PirateStation APK and downloads/installs it in-place
+ * Checks GitHub Releases for a newer ARMSX2 APK and downloads/installs it in-place
  * so existing saves, BIOS, covers and settings are preserved.
  */
 object UpdateChecker {
@@ -39,7 +39,7 @@ object UpdateChecker {
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 20_000
     private const val PREF_LAST_NOTIFIED_BUILD = "last_notified_update_build"
-    private const val GITHUB_REPO = "ARMSX2/ARMSX2"
+    private const val GITHUB_REPO = "WINDROID-EMU/PS2-XMB"
 
     private data class ReleaseInfo(
         val buildNumber: Int,

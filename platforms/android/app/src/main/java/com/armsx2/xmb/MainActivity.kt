@@ -515,7 +515,7 @@ class MainActivity : Activity() {
         val githubAuthors = listOf(
             "Stenzek" to "https://github.com/stenzek/duckstation",
             "jovemlcxx" to "https://github.com/jovemlcxx/es-theme-xmb-fcamod",
-            "WINDROID-EMU" to "https://github.com/WINDROID-EMU/PirateStation"
+            "WINDROID-EMU" to "https://github.com/WINDROID-EMU/PS2-XMB"
         )
 
         for ((author, url) in githubAuthors) {
