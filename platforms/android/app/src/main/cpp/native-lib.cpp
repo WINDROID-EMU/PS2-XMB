@@ -2472,8 +2472,10 @@ extern "C"
 JNIEXPORT void JNICALL
 Java_kr_co_iefriends_pcsx2_NativeApp_commitSettings(JNIEnv *env, jclass clazz) {
     Host::RunOnCPUThread([]() {
-        if (VMManager::HasValidVM())
+        if (VMManager::HasValidVM()) {
+            VMManager::Internal::UpdateEmuFolders();
             VMManager::ApplySettings();
+        }
         if (MTGS::IsOpen())
             MTGS::ApplySettings();
         SaveBaseSettingsIfDirty();

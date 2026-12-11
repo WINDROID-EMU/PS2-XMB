@@ -329,6 +329,9 @@ object PrefsHelper {
                     textureFiltering = texFilter.coerceIn(0, 3),
                     hwMipmap = mipmap != 0,
                     tvShader = tvShader.coerceIn(0, 7),
+                    loadTextureReplacements = texReplaceEnable,
+                    precacheTextureReplacements = texPreload,
+                    dumpReplaceableTextures = texDump,
                     lsfgEnabled = lsfgEnabled,
                     lsfgMultiplier = lsfgMultiplier,
                     lsfgDllPath = lsfgDllPath,
@@ -344,8 +347,8 @@ object PrefsHelper {
                     customDriverId = customDriverId
                 ),
                 osd = base.osd.copy(
-                    osdShowFps = showFps,
-                    osdShowSpeed = showFps,
+                    osdShowFps = false,
+                    osdShowSpeed = false,
                     osdShowMessages = showOsdMessages
                 )
             )

@@ -34,7 +34,10 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kr.co.iefriends.pcsx2.NativeApp
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -81,6 +84,15 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private var achievementsEnabled: Boolean = false
     private var achievementPollHandler: Handler? = null
     private var achievementPollRunnable: Runnable? = null
+
+    // Native XMB FPS / VPS / Speed overlay (replaces ImGui OSD FPS counter).
+    private lateinit var fpsOverlay: LinearLayout
+    private lateinit var fpsStatusDot: View
+    private lateinit var fpsValueText: TextView
+    private lateinit var vpsValueText: TextView
+    private lateinit var speedValueText: TextView
+    private val fpsPollHandler = Handler(Looper.getMainLooper())
+    private var fpsPollRunnable: Runnable? = null
 
     // Achievement unlock popup (badge + title/message) shown over the game.
     private val notificationHandler = Handler(Looper.getMainLooper())
@@ -209,6 +221,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         // Pick up changes made in Settings while the game was paused.
         val prefs = PrefsHelper.prefs(this)
         achievementsEnabled = prefs.getBoolean(PrefsHelper.KEY_ACHIEVEMENTS_ENABLED, false)
+        showFpsSpeed = prefs.getBoolean(PrefsHelper.KEY_SHOW_FPS, false)
         val newWidescreen = prefs.getBoolean(PrefsHelper.KEY_WIDESCREEN, false)
         val newAspectRatio = prefs.getInt(PrefsHelper.KEY_ASPECT_RATIO, 0)
         if (newWidescreen != widescreenHack || newAspectRatio != aspectRatioIndex) {
@@ -224,11 +237,13 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         }
         reloadInputMappings()
         updateTouchControlsVisibility()
+        updateFpsOverlayVisibility()
         startAchievementPolling()
     }
 
     override fun onPause() {
         super.onPause()
+        stopFpsPolling()
         if (booted && instanceId == activeInstanceId) {
             NativeLib.nativePause(true)
         }
@@ -240,6 +255,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         NativeLib.nativeNetplayLeave()
         inputManager?.unregisterInputDeviceListener(inputDeviceListener)
         stopAchievementPolling()
+        stopFpsPolling()
         notificationHandler.removeCallbacksAndMessages(null)
         if (instanceId == activeInstanceId) {
             NativeLib.nativeSetSurface(null, 0, 0)
@@ -570,6 +586,17 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             }
         )
 
+        // Native XMB FPS / VPS / Speed pill (top-left).
+        fpsOverlay = buildXmbFpsOverlay()
+        rootOverlay.addView(
+            fpsOverlay,
+            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                topMargin = dp(16)
+                leftMargin = dp(18)
+            }
+        )
+        updateFpsOverlayVisibility()
+
         // Virtual PlayStation controller, using the layout saved by the controller editor
         // (positions on the 1920x1080 reference grid, per-button size and pad opacity).
         controllerOverlay = Ps1OverlayLayout(this).apply {
@@ -581,6 +608,132 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         rootOverlay.addView(controllerOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         updateTouchControlsVisibility()
         return rootOverlay
+    }
+
+    private fun buildXmbFpsOverlay(): LinearLayout {
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(5), dp(12), dp(5))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(6).toFloat()
+                setColor(Color.argb(0xD8, 0x10, 0x16, 0x24))
+                setStroke(dp(1).coerceAtLeast(1), Color.argb(0x88, 0x9D, 0xB7, 0xFF))
+            }
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+
+        fpsStatusDot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(0xAA, 0xFF, 0xFF, 0xFF))
+            }
+        }
+        pill.addView(
+            fpsStatusDot,
+            LinearLayout.LayoutParams(dp(7), dp(7)).apply {
+                rightMargin = dp(7)
+            }
+        )
+
+        fun makeLabel(text: String): TextView = TextView(this).apply {
+            this.text = text
+            textSize = 10f
+            typeface = Xmb.bold(this@EmulationActivity)
+            setTextColor(Xmb.ACCENT)
+            Xmb.shadow(this)
+        }
+
+        fun makeValue(initial: String, sizeSp: Float = 13f, color: Int = Color.WHITE): TextView = TextView(this).apply {
+            text = initial
+            textSize = sizeSp
+            typeface = Xmb.bold(this@EmulationActivity)
+            setTextColor(color)
+            fontFeatureSettings = "tnum"
+            Xmb.shadow(this)
+        }
+
+        fun makeDivider(): TextView = TextView(this).apply {
+            text = "|"
+            textSize = 11f
+            typeface = Xmb.regular(this@EmulationActivity)
+            setTextColor(Color.argb(0x44, 0xFF, 0xFF, 0xFF))
+            setPadding(dp(6), 0, dp(6), 0)
+        }
+
+        fpsValueText = makeValue("--")
+        vpsValueText = makeValue("--")
+        speedValueText = makeValue("--%", 12f, Color.parseColor("#D0D7DE"))
+
+        pill.addView(makeLabel("FPS "))
+        pill.addView(fpsValueText)
+        pill.addView(makeDivider())
+        pill.addView(makeLabel("VPS "))
+        pill.addView(vpsValueText)
+        pill.addView(makeDivider())
+        pill.addView(speedValueText)
+
+        return pill
+    }
+
+    private fun updateFpsOverlayVisibility() {
+        if (!::fpsOverlay.isInitialized) return
+        if (showFpsSpeed) {
+            fpsOverlay.visibility = View.VISIBLE
+            refreshFpsOverlay()
+            startFpsPolling()
+        } else {
+            stopFpsPolling()
+            fpsOverlay.visibility = View.GONE
+        }
+    }
+
+    private fun startFpsPolling() {
+        if (fpsPollRunnable != null) return
+        val r = object : Runnable {
+            override fun run() {
+                if (!showFpsSpeed || isFinishing || isDestroyed) {
+                    fpsPollRunnable = null
+                    return
+                }
+                refreshFpsOverlay()
+                fpsPollHandler.postDelayed(this, 500L)
+            }
+        }
+        fpsPollRunnable = r
+        fpsPollHandler.postDelayed(r, 500L)
+    }
+
+    private fun stopFpsPolling() {
+        fpsPollRunnable?.let { fpsPollHandler.removeCallbacks(it) }
+        fpsPollRunnable = null
+    }
+
+    private fun refreshFpsOverlay() {
+        if (!::fpsOverlay.isInitialized || NativeApp.hasNoNativeBinary) return
+        val internalFps = try { NativeApp.getInternalFPS() } catch (_: Throwable) { -1f }
+        val vps = try { NativeApp.getFPS() } catch (_: Throwable) { 0f }
+        val speed = try { NativeApp.getEmuSpeedPercent() } catch (_: Throwable) { 0f }
+
+        fpsValueText.text = if (internalFps >= 0f) {
+            String.format(Locale.US, "%.1f", internalFps)
+        } else {
+            "--"
+        }
+        vpsValueText.text = String.format(Locale.US, "%.1f", vps.coerceAtLeast(0f))
+        val speedPct = speed.coerceAtLeast(0f).roundToInt()
+        speedValueText.text = "${speedPct}%"
+
+        val dotColor = when {
+            paused || speed <= 0f -> Color.argb(0x88, 0xFF, 0xFF, 0xFF)
+            speedPct >= 95 -> 0xFF4ADE80.toInt()
+            speedPct >= 70 -> Xmb.PS1_YELLOW
+            else -> Xmb.PS1_CIRCLE
+        }
+        (fpsStatusDot.background as? GradientDrawable)?.setColor(dotColor)
     }
 
     private fun hasExternalController(): Boolean {
@@ -1299,8 +1452,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             iconAsset = Xmb.ICON_UI,
             customContent = scroll,
             secondaryLabel = "Fechar",
-            onSecondary = { resumeFromMenu() },
-            onCancel = { resumeFromMenu() }
+            onSecondary = null,
+            onCancel = null
         )
 
         val pollHandler = Handler(Looper.getMainLooper())
@@ -1341,7 +1494,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             title = "Trocar Disco",
             iconAsset = Xmb.ICON_DISC_INGAME,
             items = options,
-            onCancel = { resumeFromMenu() }
+            onCancel = null
         ) { which ->
             NativeLib.nativeSwitchDisc(which == 0)
             resumeFromMenu()
@@ -1431,8 +1584,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             iconAsset = Xmb.ICON_SAVESTATE_INGAME,
             customContent = scroll,
             secondaryLabel = "Fechar",
-            onSecondary = { resumeFromMenu() },
-            onCancel = { resumeFromMenu() }
+            onSecondary = null,
+            onCancel = null
         )
     }
 
@@ -1455,29 +1608,31 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun showLiveGraphicsAndTexturesDialog(selectedIndex: Int = 0) {
-        val options = arrayOf(
-            "Resolution Scale (${resolutionScale}x)",
-            "PGXP (${if (pgxpEnabled) "On" else "Off"})",
-            "Widescreen Hack (${if (widescreenHack) "On" else "Off"})",
-            "Aspect Ratio (${PrefsHelper.ASPECT_RATIO_LABELS[aspectRatioIndex.coerceIn(0, PrefsHelper.ASPECT_RATIO_LABELS.lastIndex)]})",
-            "MSAA / SSAA (${PrefsHelper.MSAA_MODE_LABELS[msaaMode.coerceIn(0, 6)]})",
-            "Downsampling (${PrefsHelper.DOWNSAMPLE_MODE_LABELS[downsampleMode.coerceIn(0, 2)]})",
-            "Show FPS & Speed (${if (showFpsSpeed) "On" else "Off"})",
-            "Enable Texture Cache (${if (texCache) "On" else "Off"})",
-            "Dump Textures (${if (texDump) "On" else "Off"})",
-            "Dump VRAM Writes (${if (texDumpVram) "On" else "Off"})",
-            "Enable Texture Replacements (${if (texReplaceEnable) "On" else "Off"})",
-            "Preload Textures (${if (texPreload) "On" else "Off"})"
-        )
-        XmbDialog.showItems(
+        val buildOptions: () -> Array<String> = {
+            arrayOf(
+                "Resolution Scale (${resolutionScale}x)",
+                "PGXP (${if (pgxpEnabled) "On" else "Off"})",
+                "Widescreen Hack (${if (widescreenHack) "On" else "Off"})",
+                "Aspect Ratio (${PrefsHelper.ASPECT_RATIO_LABELS[aspectRatioIndex.coerceIn(0, PrefsHelper.ASPECT_RATIO_LABELS.lastIndex)]})",
+                "MSAA / SSAA (${PrefsHelper.MSAA_MODE_LABELS[msaaMode.coerceIn(0, 6)]})",
+                "Downsampling (${PrefsHelper.DOWNSAMPLE_MODE_LABELS[downsampleMode.coerceIn(0, 2)]})",
+                "Show FPS & Speed (${if (showFpsSpeed) "On" else "Off"})",
+                "Enable Texture Cache (${if (texCache) "On" else "Off"})",
+                "Dump Textures (${if (texDump) "On" else "Off"})",
+                "Dump VRAM Writes (${if (texDumpVram) "On" else "Off"})",
+                "Enable Texture Replacements (${if (texReplaceEnable) "On" else "Off"})",
+                "Preload Textures (${if (texPreload) "On" else "Off"})"
+            )
+        }
+        XmbDialog.showLiveItems(
             activity = this,
             title = "Gráficos e Texturas (Ao Vivo)",
             iconAsset = Xmb.ICON_GRAPHICS_INGAME,
-            items = options,
+            itemsProvider = buildOptions,
             selectedIndex = selectedIndex,
             cancelLabel = "Voltar",
             onCancel = null
-        ) { which ->
+        ) { which, refresh ->
             when (which) {
                 0 -> {
                     XmbDialog.showItems(
@@ -1487,25 +1642,25 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                         items = PrefsHelper.RESOLUTION_LABELS,
                         selectedIndex = PrefsHelper.RESOLUTION_SCALES.indexOf(resolutionScale).coerceAtLeast(0),
                         cancelLabel = "Voltar",
-                        onCancel = { showLiveGraphicsAndTexturesDialog(which) }
+                        onCancel = null
                     ) { idx ->
                         resolutionScale = PrefsHelper.RESOLUTION_SCALES[idx]
                         PrefsHelper.prefs(this).edit().putInt(PrefsHelper.KEY_RES_SCALE, resolutionScale).apply()
                         applyCurrentGraphicsSettings()
-                        showLiveGraphicsAndTexturesDialog(which)
+                        refresh()
                     }
                 }
                 1 -> {
                     pgxpEnabled = !pgxpEnabled
                     PrefsHelper.prefs(this).edit().putBoolean(PrefsHelper.KEY_PGXP, pgxpEnabled).apply()
                     applyCurrentGraphicsSettings()
-                    showLiveGraphicsAndTexturesDialog(which)
+                    refresh()
                 }
                 2 -> {
                     widescreenHack = !widescreenHack
                     PrefsHelper.prefs(this).edit().putBoolean(PrefsHelper.KEY_WIDESCREEN, widescreenHack).apply()
                     applyCurrentGraphicsSettings()
-                    showLiveGraphicsAndTexturesDialog(which)
+                    refresh()
                 }
                 3 -> {
                     XmbDialog.showItems(
@@ -1515,12 +1670,12 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                         items = PrefsHelper.ASPECT_RATIO_LABELS,
                         selectedIndex = aspectRatioIndex.coerceIn(0, PrefsHelper.ASPECT_RATIO_LABELS.lastIndex),
                         cancelLabel = "Voltar",
-                        onCancel = { showLiveGraphicsAndTexturesDialog(which) }
+                        onCancel = null
                     ) { idx ->
                         aspectRatioIndex = idx
                         PrefsHelper.prefs(this).edit().putInt(PrefsHelper.KEY_ASPECT_RATIO, aspectRatioIndex).apply()
                         applyCurrentGraphicsSettings()
-                        showLiveGraphicsAndTexturesDialog(which)
+                        refresh()
                     }
                 }
                 4 -> {
@@ -1531,12 +1686,12 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                         items = PrefsHelper.MSAA_MODE_LABELS,
                         selectedIndex = msaaMode.coerceIn(0, 6),
                         cancelLabel = "Voltar",
-                        onCancel = { showLiveGraphicsAndTexturesDialog(which) }
+                        onCancel = null
                     ) { idx ->
                         msaaMode = idx
                         PrefsHelper.prefs(this).edit().putInt(PrefsHelper.KEY_MSAA_MODE, idx).apply()
                         applyCurrentGraphicsSettings()
-                        showLiveGraphicsAndTexturesDialog(which)
+                        refresh()
                     }
                 }
                 5 -> {
@@ -1547,49 +1702,50 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                         items = PrefsHelper.DOWNSAMPLE_MODE_LABELS,
                         selectedIndex = downsampleMode.coerceIn(0, 2),
                         cancelLabel = "Voltar",
-                        onCancel = { showLiveGraphicsAndTexturesDialog(which) }
+                        onCancel = null
                     ) { idx ->
                         downsampleMode = idx
                         PrefsHelper.prefs(this).edit().putInt(PrefsHelper.KEY_DOWNSAMPLE_MODE, idx).apply()
                         applyCurrentGraphicsSettings()
-                        showLiveGraphicsAndTexturesDialog(which)
+                        refresh()
                     }
                 }
                 6 -> {
                     showFpsSpeed = !showFpsSpeed
                     PrefsHelper.prefs(this).edit().putBoolean(PrefsHelper.KEY_SHOW_FPS, showFpsSpeed).apply()
                     applyCurrentGraphicsSettings()
-                    showLiveGraphicsAndTexturesDialog(which)
+                    updateFpsOverlayVisibility()
+                    refresh()
                 }
                 7 -> {
                     texCache = !texCache
                     PrefsHelper.prefs(this).edit().putBoolean(PrefsHelper.KEY_TEX_CACHE, texCache).apply()
                     applyCurrentTextureSettings()
-                    showLiveGraphicsAndTexturesDialog(which)
+                    refresh()
                 }
                 8 -> {
                     texDump = !texDump
                     PrefsHelper.prefs(this).edit().putBoolean(PrefsHelper.KEY_TEX_DUMP, texDump).apply()
                     applyCurrentTextureSettings()
-                    showLiveGraphicsAndTexturesDialog(which)
+                    refresh()
                 }
                 9 -> {
                     texDumpVram = !texDumpVram
                     PrefsHelper.prefs(this).edit().putBoolean(PrefsHelper.KEY_TEX_DUMP_VRAM, texDumpVram).apply()
                     applyCurrentTextureSettings()
-                    showLiveGraphicsAndTexturesDialog(which)
+                    refresh()
                 }
                 10 -> {
                     texReplaceEnable = !texReplaceEnable
                     PrefsHelper.prefs(this).edit().putBoolean(PrefsHelper.KEY_TEX_REPLACE_ENABLE, texReplaceEnable).apply()
                     applyCurrentTextureSettings()
-                    showLiveGraphicsAndTexturesDialog(which)
+                    refresh()
                 }
                 11 -> {
                     texPreload = !texPreload
                     PrefsHelper.prefs(this).edit().putBoolean(PrefsHelper.KEY_TEX_PRELOAD, texPreload).apply()
                     applyCurrentTextureSettings()
-                    showLiveGraphicsAndTexturesDialog(which)
+                    refresh()
                 }
             }
         }
@@ -1757,8 +1913,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             iconAsset = Xmb.ICON_CHEATS_INGAME,
             customContent = scroll,
             primaryLabel = "Fechar",
-            onPrimary = { resumeFromMenu() },
-            onCancel = { resumeFromMenu() }
+            onPrimary = null,
+            onCancel = null
         )
     }
 
@@ -1772,8 +1928,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 iconAsset = Xmb.ICON_ACHIEVEMENTS_INGAME,
                 message = "Conquistas indisponíveis.",
                 primaryLabel = "OK",
-                onPrimary = { resumeFromMenu() },
-                onCancel = { resumeFromMenu() }
+                onPrimary = null,
+                onCancel = null
             )
             return
         }
@@ -1869,8 +2025,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             iconAsset = Xmb.ICON_ACHIEVEMENTS_INGAME,
             customContent = scroll,
             primaryLabel = "Close",
-            onPrimary = { resumeFromMenu() },
-            onCancel = { resumeFromMenu() }
+            onPrimary = null,
+            onCancel = null
         )
     }
 

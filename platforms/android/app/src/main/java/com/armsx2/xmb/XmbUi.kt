@@ -1573,6 +1573,99 @@ object XmbDialog {
         initialFocusView?.post { initialFocusView?.requestFocus() }
         return dialog
     }
+
+    /**
+     * Like [showItems], but keeps the dialog open when an item is clicked and updates row labels
+     * in place via the provided refresh callback instead of closing and reopening the dialog.
+     */
+    fun showLiveItems(
+        activity: Activity,
+        title: String,
+        iconAsset: String? = null,
+        itemsProvider: () -> Array<String>,
+        selectedIndex: Int = 0,
+        cancelLabel: String? = "Voltar",
+        onCancel: (() -> Unit)? = null,
+        onSelected: (index: Int, refresh: () -> Unit) -> Unit
+    ): Dialog {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Float): Int = (v * d).toInt()
+
+        val listLayout = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val labelViews = ArrayList<TextView>()
+        var initialFocusView: View? = null
+
+        val refresh: () -> Unit = {
+            val latest = itemsProvider()
+            for (i in labelViews.indices) {
+                if (i < latest.size) {
+                    labelViews[i].text = latest[i]
+                }
+            }
+        }
+
+        val initialItems = itemsProvider()
+        initialItems.forEachIndexed { idx, label ->
+            val normalBg = GradientDrawable().apply {
+                cornerRadius = dp(6f).toFloat()
+                setColor(0x12FFFFFF)
+                setStroke(dp(1f).coerceAtLeast(1), 0x33FFFFFF)
+            }
+            val focusedBg = GradientDrawable().apply {
+                cornerRadius = dp(6f).toFloat()
+                setColor(0x4DFFFFFF)
+                setStroke(dp(2f).coerceAtLeast(2), Color.WHITE)
+            }
+            val rowBg = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), focusedBg)
+                addState(intArrayOf(), normalBg)
+            }
+            val tv = TextView(activity).apply {
+                text = label
+                textSize = 14f
+                typeface = Xmb.regular(activity)
+                setTextColor(0xDDFFFFFF.toInt())
+                Xmb.shadow(this)
+            }
+            labelViews.add(tv)
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rowBg
+                setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    XmbSound.select(activity)
+                    onSelected(idx, refresh)
+                }
+            }
+            if (idx == selectedIndex.coerceIn(0, (initialItems.size - 1).coerceAtLeast(0)))
+                initialFocusView = row
+            row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            listLayout.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (idx > 0) topMargin = dp(6f)
+            })
+        }
+
+        val scroll = ScrollView(activity).apply {
+            addView(listLayout, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+
+        val dialog = show(
+            activity = activity,
+            title = title,
+            iconAsset = iconAsset,
+            customContent = scroll,
+            secondaryLabel = cancelLabel,
+            onSecondary = onCancel,
+            onCancel = onCancel
+        )
+        initialFocusView?.post { initialFocusView?.requestFocus() }
+        return dialog
+    }
 }
 
 /**

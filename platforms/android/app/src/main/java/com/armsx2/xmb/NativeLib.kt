@@ -17,6 +17,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.zip.GZIPInputStream
+import java.util.zip.ZipFile
 import kotlin.math.abs
 
 /**
@@ -438,8 +439,8 @@ object NativeLib {
         NativeApp.setAspectRatio(aspectRatioIndex)
         NativeApp.setSetting("EmuCore", "EnableWideScreenPatches", "Bool", widescreenHack.toString())
         NativeApp.setSetting("EmuCore/GS", "filter", "Int", textureFilterIndex.toString())
-        NativeApp.setSetting("EmuCore/GS", "OsdShowFPS", "Bool", showFps.toString())
-        NativeApp.setSetting("EmuCore/GS", "OsdShowSpeed", "Bool", showSpeed.toString())
+        NativeApp.setSetting("EmuCore/GS", "OsdShowFPS", "bool", "false")
+        NativeApp.setSetting("EmuCore/GS", "OsdShowSpeed", "bool", "false")
         NativeApp.setSetting("EmuCore/GS", "UserHacks_HalfPixelOffset", "Int", downsampleMode.toString())
         NativeApp.commitSettings()
     }
@@ -546,7 +547,26 @@ object NativeLib {
             val bySerialCrc = File(cheatsDir, "${serial}_$crc.pnach")
             if (bySerialCrc.exists() && bySerialCrc.length() > 0L) return bySerialCrc
         }
+        extractCheatFromBundledZip(crc, byCrc)
         return byCrc
+    }
+
+    private fun extractCheatFromBundledZip(crc: String, destFile: File): Boolean {
+        val ctx = appContext ?: return false
+        val zipFile = File(ctx.filesDir, "resources/cheats.zip")
+        if (!zipFile.exists() || zipFile.length() <= 0L) return false
+        return try {
+            ZipFile(zipFile).use { zf ->
+                val entry = zf.getEntry("$crc.pnach") ?: zf.getEntry("${crc.lowercase(Locale.ROOT)}.pnach")
+                    ?: return false
+                zf.getInputStream(entry).use { input ->
+                    destFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                destFile.exists() && destFile.length() > 0L
+            }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun loadCheatsIndex(): Map<String, List<String>> {
@@ -1012,9 +1032,12 @@ object NativeLib {
         texturesDir: String
     ) {
         if (NativeApp.hasNoNativeBinary) return
-        NativeApp.setSetting("EmuCore/GS", "LoadTextureReplacements", "Bool", enableReplacements.toString())
-        NativeApp.setSetting("EmuCore/GS", "PrecacheTextureReplacements", "Bool", preloadTextures.toString())
-        NativeApp.setSetting("EmuCore/GS", "DumpReplaceableTextures", "Bool", dumpTextures.toString())
+        if (texturesDir.isNotBlank()) {
+            NativeApp.setSetting("Folders", "Textures", "string", texturesDir)
+        }
+        NativeApp.setSetting("EmuCore/GS", "LoadTextureReplacements", "bool", enableReplacements.toString())
+        NativeApp.setSetting("EmuCore/GS", "PrecacheTextureReplacements", "bool", preloadTextures.toString())
+        NativeApp.setSetting("EmuCore/GS", "DumpReplaceableTextures", "bool", dumpTextures.toString())
         NativeApp.commitSettings()
     }
 
