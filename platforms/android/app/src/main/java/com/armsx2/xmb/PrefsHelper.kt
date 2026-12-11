@@ -41,6 +41,7 @@ object PrefsHelper {
     const val KEY_LSFG_TARGET_RATE = "lsfg_target_rate"
     const val KEY_FAST_BOOT = "fast_boot"
     const val KEY_SHOW_FPS = "show_fps"
+    const val KEY_SHOW_OSD_MESSAGES = "show_osd_messages"
     const val KEY_ANALOG_CONTROLLER = "analog_controller"
     const val KEY_CONSOLE_REGION = "console_region"
     const val KEY_CPU_MODE = "cpu_mode"
@@ -201,7 +202,7 @@ object PrefsHelper {
         return dir
     }
 
-    /** Ensures DuckStation/Roms exists and is registered as a default game directory. */
+    /** Ensures ARMSX2/Roms exists and is registered as a default game directory. */
     fun ensureDefaultGameDirs(context: Context) {
         getStoreDownloadDir(context)
     }
@@ -209,8 +210,8 @@ object PrefsHelper {
     fun isDebugLogEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_DEBUG_LOG, false)
 
     /**
-     * Debug log file: /storage/emulated/0/DuckStation/duckstation_debug.log when "all files" access is granted,
-     * otherwise the app-specific external folder (Android/data/<pacote>/files/DuckStation), which needs no permission.
+     * Debug log file: /storage/emulated/0/ARMSX2/armsx2_debug.log when "all files" access is granted,
+     * otherwise the app-specific external folder (Android/data/<pacote>/files/ARMSX2), which needs no permission.
      */
     fun getDebugLogFile(context: Context): File {
         val dir = if (Environment.isExternalStorageManager()) {
@@ -267,6 +268,7 @@ object PrefsHelper {
         val fastBoot = p.getBoolean(KEY_FAST_BOOT, true)
         val biosMode = p.getInt(KEY_BIOS_MODE, 2)
         val showFps = p.getBoolean(KEY_SHOW_FPS, false)
+        val showOsdMessages = p.getBoolean(KEY_SHOW_OSD_MESSAGES, false)
         val analogController = p.getBoolean(KEY_ANALOG_CONTROLLER, true)
         val consoleRegion = p.getInt(KEY_CONSOLE_REGION, 0)
         val cpuMode = p.getInt(KEY_CPU_MODE, 2)
@@ -343,11 +345,15 @@ object PrefsHelper {
                 ),
                 osd = base.osd.copy(
                     osdShowFps = showFps,
-                    osdShowSpeed = showFps
+                    osdShowSpeed = showFps,
+                    osdShowMessages = showOsdMessages
                 )
             )
             ConfigStore.saveGlobal(updated)
             NativeLib.applyConfigSettings(updated)
+            if (!kr.co.iefriends.pcsx2.NativeApp.hasNoNativeBinary) {
+                kr.co.iefriends.pcsx2.NativeApp.setAchievementsOption("UnlockSound", false)
+            }
             NativeLib.nativeApplySystemSettings(fastBoot, analogController, biosMode)
         } catch (_: Throwable) {
             NativeLib.nativeSetRenderer(renderer)

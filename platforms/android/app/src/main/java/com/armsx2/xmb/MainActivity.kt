@@ -421,7 +421,7 @@ class MainActivity : Activity() {
                     "UPD", Xmb.ACCENT, iconAsset = Xmb.ICON_UPDATE_CHECK) {
                     UpdateChecker.checkForUpdates(this, manual = true)
                 })
-                items.add(XmbItem("Sobre", "PirateStation • Créditos e links",
+                items.add(XmbItem("Sobre", "ARMSX2 • Créditos e links",
                     "INFO", Color.WHITE, iconAsset = Xmb.ICON_ABOUT) {
                     showAboutDialog()
                 })
@@ -437,7 +437,7 @@ class MainActivity : Activity() {
         }
 
         container.addView(TextView(this).apply {
-            text = "Emulador de PlayStation 1 baseado no DuckStation."
+            text = "Emulador de PlayStation 2 baseado no PCSX2 / ARMSX2."
             textSize = 13.5f
             lineHeight = dp(19)
             typeface = Xmb.regular(this@MainActivity)
@@ -560,7 +560,7 @@ class MainActivity : Activity() {
 
         XmbDialog.show(
             activity = this,
-            title = "Sobre o PirateStation",
+            title = "Sobre o ARMSX2",
             iconAsset = Xmb.ICON_ABOUT,
             customContent = container,
             primaryLabel = "OK"
@@ -1059,7 +1059,7 @@ class MainActivity : Activity() {
                 activity = this,
                 title = "Acesso ao Armazenamento",
                 iconAsset = Xmb.ICON_ADVANCED,
-                message = "Conceda acesso a todos os arquivos para o DuckStation ler suas pastas de jogos de PS1.",
+                message = "Conceda acesso a todos os arquivos para o ARMSX2 ler suas pastas de jogos de PS2.",
                 primaryLabel = "Conceder",
                 onPrimary = { openStoragePermissionSettings() },
                 secondaryLabel = "Depois"

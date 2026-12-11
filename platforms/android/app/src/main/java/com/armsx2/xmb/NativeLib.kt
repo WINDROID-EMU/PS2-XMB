@@ -14,7 +14,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
+import java.util.zip.GZIPInputStream
 import kotlin.math.abs
 
 /**
@@ -33,6 +35,7 @@ object NativeLib {
     @Volatile private var achievementsLoginError = ""
     private val scannedSerials = mutableSetOf<String>()
     private val scannedGamePaths = LinkedHashSet<String>()
+    @Volatile private var cheatsIndexCache: Map<String, List<String>>? = null
 
     // Button indices (matching XMB frontend / ControllerLayout / InputMapping)
     const val BTN_SELECT = 0
@@ -492,6 +495,13 @@ object NativeLib {
         if (!NativeApp.hasNoNativeBinary) {
             NativeApp.setSetting("EmuCore", "EnableCheats", "Bool", enabled.toString())
             NativeApp.commitSettings()
+            if (enabled) {
+                val crc = getCurrentGameCrc()
+                if (crc.isNotEmpty() && crc != "00000000") {
+                    applyEnabledCheatsToCore(crc)
+                    return
+                }
+            }
             NativeApp.reloadPatches()
         }
     }
@@ -516,31 +526,173 @@ object NativeLib {
         }
     }
 
-    fun downloadCheatsForCrc(crcRaw: String): Boolean {
-        val crc = crcRaw.trim().uppercase(Locale.ROOT)
-        if (crc.isEmpty() || crc == "00000000") return false
-        val cheatsDir = getCheatsDir()
-        val destFile = File(cheatsDir, "$crc.pnach")
-        if (destFile.exists() && destFile.length() > 0L) return true
-
-        val urlStr = "$CHEATS_BASE_URL$crc.pnach"
+    fun getCurrentGameSerial(): String {
+        if (NativeApp.hasNoNativeBinary) return ""
         return try {
-            val conn = URL(urlStr).openConnection() as HttpURLConnection
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
-            conn.instanceFollowRedirects = true
-            if (conn.responseCode in 200..299) {
-                val bytes = conn.inputStream.use { it.readBytes() }
-                if (bytes.isNotEmpty()) {
-                    destFile.writeBytes(bytes)
-                    true
-                } else false
-            } else {
-                false
+            NativeApp.getPauseGameSerial().orEmpty()
+                .ifEmpty { NativeApp.getGameSerial().orEmpty() }
+                .trim()
+                .uppercase(Locale.ROOT)
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun findCheatFileForCrc(crc: String, serial: String = getCurrentGameSerial()): File {
+        val cheatsDir = getCheatsDir()
+        val byCrc = File(cheatsDir, "$crc.pnach")
+        if (byCrc.exists() && byCrc.length() > 0L) return byCrc
+        if (serial.isNotEmpty()) {
+            val bySerialCrc = File(cheatsDir, "${serial}_$crc.pnach")
+            if (bySerialCrc.exists() && bySerialCrc.length() > 0L) return bySerialCrc
+        }
+        return byCrc
+    }
+
+    private fun loadCheatsIndex(): Map<String, List<String>> {
+        cheatsIndexCache?.let { return it }
+        val ctx = appContext ?: return emptyMap()
+        val map = HashMap<String, List<String>>(12000)
+        try {
+            ctx.assets.open("resources/cheats_index.tsv.gz").use { raw ->
+                GZIPInputStream(raw).bufferedReader(Charsets.UTF_8).forEachLine { line ->
+                    val tab = line.indexOf('\t')
+                    if (tab <= 0) return@forEachLine
+                    val key = line.substring(0, tab).trim().uppercase(Locale.ROOT)
+                    val refs = line.substring(tab + 1).split(';').filter { it.isNotEmpty() }
+                    if (key.isNotEmpty() && refs.isNotEmpty()) {
+                        map[key] = refs
+                    }
+                }
             }
         } catch (_: Throwable) {
-            false
         }
+        cheatsIndexCache = map
+        return map
+    }
+
+    private fun buildCheatRawUrl(repoId: String, repoPath: String): String? {
+        val base = when (repoId) {
+            "1" -> "https://raw.githubusercontent.com/xs1l3n7x/pcsx2_cheats_collection/main/"
+            "2" -> "https://raw.githubusercontent.com/shadowninja826/pcsx2_pnach_cheats/main/"
+            "3" -> "https://raw.githubusercontent.com/XiGuanChi/PCSX2-CheatsDB/main/"
+            else -> return null
+        }
+        val encodedPath = repoPath.split('/').joinToString("/") { seg ->
+            URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
+        }
+        return base + encodedPath
+    }
+
+    /**
+     * Converts legacy PCSX2 .pnach files (comment=... or // ... without [Section] headers)
+     * into sectioned [Cheat Name] format so Patch.cpp and parsePnachCheats both see every cheat.
+     */
+    private fun normalizePnachContent(rawText: String): String {
+        val lines = rawText.lines()
+        val hasSection = lines.any {
+            val t = it.trim()
+            t.startsWith("[") && t.endsWith("]") && t.length > 2
+        }
+        if (hasSection) return rawText
+
+        val out = StringBuilder()
+        var currentTitle = ""
+        var openedSection = false
+        var fallbackIndex = 1
+        for (rawLine in lines) {
+            val t = rawLine.trim()
+            if (t.isEmpty()) continue
+            if (t.startsWith("gametitle=", ignoreCase = true)) {
+                out.append(t).append('\n')
+                continue
+            }
+            if (t.startsWith("comment=", ignoreCase = true)) {
+                val c = t.substringAfter('=').trim()
+                if (c.isNotEmpty()) {
+                    currentTitle = c
+                    openedSection = false
+                }
+                continue
+            }
+            if (t.startsWith("//")) {
+                val c = t.removePrefix("//").trim()
+                if (c.isNotEmpty() && !c.startsWith("patch=", ignoreCase = true)) {
+                    currentTitle = c
+                    openedSection = false
+                }
+                continue
+            }
+            if (t.startsWith("patch=", ignoreCase = true)) {
+                if (!openedSection) {
+                    val secName = currentTitle.ifEmpty { "Cheat $fallbackIndex".also { fallbackIndex++ } }
+                        .replace("[", "(").replace("]", ")")
+                    out.append('\n').append('[').append(secName).append(']').append('\n')
+                    out.append("description=").append(secName).append('\n')
+                    openedSection = true
+                }
+                out.append(t).append('\n')
+            }
+        }
+        return out.toString()
+    }
+
+    fun downloadCheatsForCrc(crcRaw: String, serialRaw: String = getCurrentGameSerial()): Boolean {
+        val crc = crcRaw.trim().uppercase(Locale.ROOT)
+        val serial = serialRaw.trim().uppercase(Locale.ROOT)
+        if (crc.isEmpty() || crc == "00000000") return false
+        val existing = findCheatFileForCrc(crc, serial)
+        if (existing.exists() && existing.length() > 0L) return true
+
+        val destFile = File(getCheatsDir(), "$crc.pnach")
+        val candidates = ArrayList<String>()
+        val index = loadCheatsIndex()
+        index[crc]?.forEach { ref ->
+            val parts = ref.split('|', limit = 2)
+            if (parts.size == 2) {
+                buildCheatRawUrl(parts[0], parts[1])?.let { candidates.add(it) }
+            }
+        }
+        if (serial.isNotEmpty()) {
+            index[serial]?.forEach { ref ->
+                val parts = ref.split('|', limit = 2)
+                if (parts.size == 2) {
+                    buildCheatRawUrl(parts[0], parts[1])?.let {
+                        if (!candidates.contains(it)) candidates.add(it)
+                    }
+                }
+            }
+        }
+        // Direct fallbacks in case a repo gained new entries after index build
+        val directFallbacks = listOf(
+            "$CHEATS_BASE_URL$crc.pnach",
+            "https://raw.githubusercontent.com/shadowninja826/pcsx2_pnach_cheats/main/$crc.pnach"
+        )
+        for (fb in directFallbacks) {
+            if (!candidates.contains(fb)) candidates.add(fb)
+        }
+
+        for (urlStr in candidates) {
+            try {
+                val conn = URL(urlStr).openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                conn.instanceFollowRedirects = true
+                if (conn.responseCode in 200..299) {
+                    val rawText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val normalized = normalizePnachContent(rawText)
+                    if (normalized.contains("patch=", ignoreCase = true)) {
+                        destFile.writeText(normalized, Charsets.UTF_8)
+                        if (parsePnachCheats(destFile).isNotEmpty()) {
+                            return true
+                        }
+                        destFile.delete()
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return false
     }
 
     private fun parsePnachCheats(file: File): List<PnachCheat> {
@@ -581,15 +733,13 @@ object NativeLib {
 
     private fun applyEnabledCheatsToCore(crc: String) {
         if (NativeApp.hasNoNativeBinary) return
-        val file = File(getCheatsDir(), "$crc.pnach")
+        val file = findCheatFileForCrc(crc)
         val cheats = parsePnachCheats(file)
         if (cheats.isEmpty()) return
         val allNames = cheats.map { it.name }.toTypedArray()
         val enabledSet = getEnabledCheatSet(crc)
         val enabledNames = allNames.filter { enabledSet.contains(it) }.toTypedArray()
-        val serial = try {
-            NativeApp.getPauseGameSerial().orEmpty().ifEmpty { NativeApp.getGameSerial().orEmpty() }
-        } catch (_: Throwable) { "" }
+        val serial = getCurrentGameSerial()
         NativeApp.setEnabledPatches(true, allNames, enabledNames, serial)
         NativeApp.reloadPatches()
     }
@@ -603,7 +753,7 @@ object NativeLib {
                 if (crc.isNotEmpty() && crc != "00000000") break
             }
             if (crc.isEmpty() || crc == "00000000") return@Thread
-            val downloaded = downloadCheatsForCrc(crc)
+            val downloaded = downloadCheatsForCrc(crc, getCurrentGameSerial())
             if (downloaded) {
                 applyEnabledCheatsToCore(crc)
             }
@@ -613,7 +763,7 @@ object NativeLib {
     fun nativeGetCheatList(): Array<String> {
         val crc = getCurrentGameCrc()
         if (crc.isEmpty() || crc == "00000000") return emptyArray()
-        val file = File(getCheatsDir(), "$crc.pnach")
+        val file = findCheatFileForCrc(crc)
         val cheats = parsePnachCheats(file)
         if (cheats.isEmpty()) return emptyArray()
         val enabledSet = getEnabledCheatSet(crc)
@@ -1071,7 +1221,26 @@ object NativeLib {
         }
     }
 
-    fun nativePollAchievementNotifications(): Array<String> = emptyArray()
+    fun nativePollAchievementNotifications(): Array<String> {
+        if (NativeApp.hasNoNativeBinary) return emptyArray()
+        val jsonStr = try {
+            NativeApp.pollAchievementNotifications()
+        } catch (_: Throwable) {
+            ""
+        }
+        if (jsonStr.isNullOrEmpty() || jsonStr == "[]") return emptyArray()
+        return try {
+            val arr = JSONArray(jsonStr)
+            val out = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                out.add(obj.toString())
+            }
+            out.toTypedArray()
+        } catch (_: Throwable) {
+            emptyArray()
+        }
+    }
 
     fun nativeGetRunningGameInfo(): Array<String> {
         if (NativeApp.hasNoNativeBinary) return emptyArray()

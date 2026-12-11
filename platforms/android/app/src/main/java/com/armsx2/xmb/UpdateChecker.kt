@@ -121,7 +121,7 @@ object UpdateChecker {
             readTimeout = READ_TIMEOUT_MS
             instanceFollowRedirects = true
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "PirateStation-Android/${BuildConfig.VERSION_NAME}")
+            setRequestProperty("User-Agent", "ARMSX2-Android/${BuildConfig.VERSION_NAME}")
         }
         try {
             val code = conn.responseCode
@@ -144,7 +144,7 @@ object UpdateChecker {
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             instanceFollowRedirects = false
-            setRequestProperty("User-Agent", "PirateStation-Android/${BuildConfig.VERSION_NAME}")
+            setRequestProperty("User-Agent", "ARMSX2-Android/${BuildConfig.VERSION_NAME}")
         }
         val tagUrl = try {
             val code = conn.responseCode
@@ -169,7 +169,7 @@ object UpdateChecker {
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "PirateStation-Android/${BuildConfig.VERSION_NAME}")
+            setRequestProperty("User-Agent", "ARMSX2-Android/${BuildConfig.VERSION_NAME}")
         }
         val html = try {
             val code = assetsConn.responseCode
@@ -204,7 +204,7 @@ object UpdateChecker {
         return ReleaseInfo(
             buildNumber = buildNumber,
             tagName = tagName,
-            releaseName = "PirateStation ($tagName)",
+            releaseName = "ARMSX2 ($tagName)",
             releaseNotes = "",
             htmlUrl = "https://github.com/${GITHUB_REPO}/releases/tag/$tagName",
             apkName = bestName,
@@ -310,7 +310,7 @@ object UpdateChecker {
             activity = activity,
             title = "Permissão Necessária",
             iconAsset = Xmb.ICON_UPDATE_CHECK,
-            message = "Para atualizar o PirateStation sem apagar o app atual, habilite \"Permitir desta fonte\" nas configurações do Android e tente novamente.",
+            message = "Para atualizar o ARMSX2 sem apagar o app atual, habilite \"Permitir desta fonte\" nas configurações do Android e tente novamente.",
             primaryLabel = "Abrir Configurações",
             onPrimary = {
                 val intent = Intent(
@@ -457,7 +457,7 @@ object UpdateChecker {
                     connectTimeout = CONNECT_TIMEOUT_MS
                     readTimeout = READ_TIMEOUT_MS
                     instanceFollowRedirects = false
-                    setRequestProperty("User-Agent", "PirateStation-Android/${BuildConfig.VERSION_NAME}")
+                    setRequestProperty("User-Agent", "ARMSX2-Android/${BuildConfig.VERSION_NAME}")
                 }
                 val code = conn.responseCode
                 if (code in 301..308 && code != 304) {

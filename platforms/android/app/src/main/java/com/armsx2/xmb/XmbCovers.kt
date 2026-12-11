@@ -118,7 +118,7 @@ object XmbCovers {
                 connectTimeout = 8_000
                 readTimeout = 10_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "PirateStation/1.0")
+                setRequestProperty("User-Agent", "ARMSX2/1.0")
             }
             if (connection.responseCode !in 200..299) {
                 return null

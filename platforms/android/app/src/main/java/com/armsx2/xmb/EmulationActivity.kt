@@ -153,6 +153,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         PrefsHelper.ensureResourcesExtracted(this)
         DebugLogger.prepare(this)
         NativeLib.nativeInitialize(filesDir.absolutePath)
+        XmbSound.preload(this)
         PrefsHelper.applyAllSettingsToNative(this)
 
         val root = FrameLayout(this).apply {
@@ -513,39 +514,59 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private fun buildTouchOverlay(): FrameLayout {
         val rootOverlay = FrameLayout(this)
 
-        // Top-center achievement unlock popup: badge icon, title and description.
+        // Native XMB Trophy unlock popup (top-right): trophy icon, label, achievement name and description.
         notificationBanner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(8), dp(14), dp(8))
-            background = pillDrawable(Color.argb(0xE6, 0x1E, 0x22, 0x2A), Color.argb(0xEE, 0x58, 0xA6, 0xFF))
+            setPadding(dp(12), dp(9), dp(16), dp(9))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(6).toFloat()
+                setColor(Color.argb(0xEA, 0x14, 0x19, 0x23))
+                setStroke(dp(1).coerceAtLeast(1), Color.argb(0xD0, 0xE6, 0xB8, 0x4C))
+            }
             visibility = View.GONE
         }
         notificationBadge = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(0, 0, dp(10), 0)
+            val trophyBmp = XmbGlyphs.bitmap(this@EmulationActivity, Xmb.ICON_ACHIEVEMENTS_INGAME)
+                ?: XmbGlyphs.bitmap(this@EmulationActivity, Xmb.ICON_ACHIEVEMENTS)
+            if (trophyBmp != null)
+                setImageBitmap(trophyBmp)
         }
-        notificationBanner.addView(notificationBadge, LinearLayout.LayoutParams(dp(44), dp(44)))
+        notificationBanner.addView(notificationBadge, LinearLayout.LayoutParams(dp(42), dp(42)))
         val notificationTextColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
+        notificationTextColumn.addView(TextView(this).apply {
+            text = "Troféu Desbloqueado"
+            textSize = 11f
+            typeface = Xmb.bold(this@EmulationActivity)
+            setTextColor(Xmb.PS1_YELLOW)
+            Xmb.shadow(this)
+        })
         notificationTitle = TextView(this).apply {
             textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Xmb.bold(this@EmulationActivity)
             setTextColor(Color.WHITE)
+            Xmb.shadow(this)
         }
         notificationMessage = TextView(this).apply {
-            textSize = 12f
-            setTextColor(Color.parseColor("#C9D1D9"))
+            textSize = 11.5f
+            typeface = Xmb.regular(this@EmulationActivity)
+            setTextColor(Color.parseColor("#D0D7DE"))
             maxLines = 2
+            Xmb.shadow(this)
         }
         notificationTextColumn.addView(notificationTitle)
         notificationTextColumn.addView(notificationMessage)
         notificationBanner.addView(notificationTextColumn)
         rootOverlay.addView(
             notificationBanner,
-            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = dp(56)
+            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(20)
+                rightMargin = dp(20)
             }
         )
 
@@ -952,7 +973,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         }
         val headerText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         headerText.addView(TextView(this).apply {
-            text = "PirateStation"
+            text = "ARMSX2"
             textSize = 17f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
@@ -1031,7 +1052,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             iconAsset = Xmb.ICON_ACHIEVEMENTS_INGAME) {
             showAchievementsDialog()
         })
-        items.add(XmbItem("Cheats", "Abrir o menu de cheats do DuckStation", "CHT", Color.WHITE,
+        items.add(XmbItem("Cheats", "Abrir o menu de cheats do ARMSX2", "CHT", Color.WHITE,
             iconAsset = Xmb.ICON_CHEATS_INGAME) {
             showCheatsDialog()
         })
@@ -1071,7 +1092,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 @Suppress("DEPRECATION")
                 android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
             }
-            val lock = wm.createWifiLock(mode, "PirateStation:Netplay")
+            val lock = wm.createWifiLock(mode, "ARMSX2:Netplay")
             lock.setReferenceCounted(false)
             lock.acquire()
             netplayWifiLock = lock
@@ -1604,13 +1625,15 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         }
         layout.addView(masterSwitch)
 
+        var cheatsDialogRef: android.app.Dialog? = null
+
         if (entries.isEmpty()) {
             val crc = NativeLib.getCurrentGameCrc()
             val statusMsg = TextView(this).apply {
                 setTextColor(Color.parseColor("#AAAAB4"))
                 textSize = 14f
                 text = if (crc.isNotEmpty() && crc != "00000000") {
-                    "Buscando cheats para CRC $crc em pcsx2_cheats_collection..."
+                    "Buscando cheats para CRC $crc no banco de dados..."
                 } else {
                     "Nenhum cheat encontrado para este jogo."
                 }
@@ -1623,9 +1646,10 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) {
                             if (ok && NativeLib.nativeGetCheatList().isNotEmpty()) {
-                                statusMsg.text = "Cheats baixados para CRC $crc! Reabra o menu para visualizar."
+                                cheatsDialogRef?.dismiss()
+                                showCheatsDialog()
                             } else {
-                                statusMsg.text = "Nenhum cheat encontrado na coleção para CRC $crc."
+                                statusMsg.text = "Nenhum cheat encontrado no banco de dados para CRC $crc."
                             }
                         }
                     }
@@ -1727,7 +1751,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
 
         val scroll = ScrollView(this).apply { addView(layout) }
 
-        XmbDialog.show(
+        cheatsDialogRef = XmbDialog.show(
             activity = this,
             title = "Cheats (${entries.size})",
             iconAsset = Xmb.ICON_CHEATS_INGAME,
@@ -1829,7 +1853,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 val badge = ImageView(this).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
-                AchievementBadges.load(json.optString("badge_url"), badge)
+                val badgeUrl = json.optString("iconUrl").ifEmpty { json.optString("badge_url") }
+                AchievementBadges.load(badgeUrl, badge)
                 row.addView(badge, LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(10) })
                 row.addView(textView, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                 layout.addView(row)
@@ -1906,9 +1931,20 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         notificationTitle.text = next.first
         notificationMessage.text = next.second
         notificationMessage.visibility = if (next.second.isEmpty()) View.GONE else View.VISIBLE
-        AchievementBadges.load(next.third, notificationBadge)
+        val trophyBmp = XmbGlyphs.bitmap(this, Xmb.ICON_ACHIEVEMENTS_INGAME)
+            ?: XmbGlyphs.bitmap(this, Xmb.ICON_ACHIEVEMENTS)
+        if (trophyBmp != null) {
+            notificationBadge.setImageBitmap(trophyBmp)
+        }
         notificationBanner.visibility = View.VISIBLE
-        XmbSound.favorite(this)
+        notificationBanner.translationX = dp(40).toFloat()
+        notificationBanner.alpha = 0f
+        notificationBanner.animate()
+            .translationX(0f)
+            .alpha(1f)
+            .setDuration(220L)
+            .start()
+        XmbSound.trophy(this)
         notificationHandler.postDelayed({ hideAchievementNotification() }, 4000)
     }
 

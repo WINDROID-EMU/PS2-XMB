@@ -1730,7 +1730,7 @@ static void PostAchievementNotification(std::string key, float duration, std::st
 
 void Achievements::DisplayAchievementSummary()
 {
-	if (EmuConfig.Achievements.Notifications)
+	if (EmuConfig.Achievements.Notifications && EmuConfig.GS.OsdMessagesPos != OsdOverlayPos::None)
 	{
 		std::string title;
 		if (IsHardcoreModeActive())
@@ -2470,7 +2470,7 @@ void Achievements::ShowLoginSuccess(const rc_client_t* client)
 	if (s_client != client)
 		return;
 
-	if (EmuConfig.Achievements.Notifications && (Host::HasNativeAchievementNotifications() || MTGS::IsOpen()))
+	if (EmuConfig.Achievements.Notifications && EmuConfig.GS.OsdMessagesPos != OsdOverlayPos::None && (Host::HasNativeAchievementNotifications() || MTGS::IsOpen()))
 	{
 		std::string badge_path = GetLoggedInUserBadgePath();
 

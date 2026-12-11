@@ -5635,8 +5635,97 @@ void Host::OnAchievementsHardcoreModeChanged(bool enabled)
     // noop
 }
 
-bool Host::HasNativeAchievementNotifications() { return false; }
-void Host::OnAchievementNotification(const char*, float, const char*, const char*, const char*) {}
+struct NativeAchievementNotification
+{
+    std::string key;
+    float duration;
+    std::string title;
+    std::string message;
+    std::string badge_path;
+};
+static std::mutex s_ach_notif_mutex;
+static std::deque<NativeAchievementNotification> s_ach_notif_queue;
+
+static void AppendEscapedJsonString(std::string& out, const std::string& s)
+{
+    out += '"';
+    for (unsigned char c : s)
+    {
+        switch (c)
+        {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20)
+                {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                }
+                else
+                {
+                    out += static_cast<char>(c);
+                }
+                break;
+        }
+    }
+    out += '"';
+}
+
+bool Host::HasNativeAchievementNotifications() { return true; }
+void Host::OnAchievementNotification(const char* key, float duration, const char* title, const char* message, const char* badge_path)
+{
+    std::lock_guard<std::mutex> lock(s_ach_notif_mutex);
+    s_ach_notif_queue.push_back({
+        key ? key : "",
+        duration,
+        title ? title : "",
+        message ? message : "",
+        badge_path ? badge_path : ""
+    });
+}
+
+extern "C"
+JNIEXPORT jstring JNICALL
+Java_kr_co_iefriends_pcsx2_NativeApp_pollAchievementNotifications(JNIEnv *env, jclass clazz)
+{
+    std::deque<NativeAchievementNotification> drained;
+    {
+        std::lock_guard<std::mutex> lock(s_ach_notif_mutex);
+        drained.swap(s_ach_notif_queue);
+    }
+    if (drained.empty())
+        return env->NewStringUTF("[]");
+
+    std::string out = "[";
+    bool first = true;
+    for (const auto& n : drained)
+    {
+        if (!first)
+            out += ',';
+        first = false;
+        out += "{\"key\":";
+        AppendEscapedJsonString(out, n.key);
+        out += ",\"duration\":";
+        char dur_buf[32];
+        std::snprintf(dur_buf, sizeof(dur_buf), "%.2f", n.duration);
+        out += dur_buf;
+        out += ",\"title\":";
+        AppendEscapedJsonString(out, n.title);
+        out += ",\"message\":";
+        AppendEscapedJsonString(out, n.message);
+        out += ",\"badge_url\":";
+        AppendEscapedJsonString(out, n.badge_path);
+        out += '}';
+    }
+    out += ']';
+    return env->NewStringUTF(out.c_str());
+}
 
 void Host::OnAchievementsRefreshed()
 {

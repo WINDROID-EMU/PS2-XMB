@@ -303,7 +303,7 @@ object XmbSound {
         } catch (e: Exception) {
             return null
         }
-        for (name in arrayOf("scroll", "select", "back", "launch", "systembrowse", "favorite", "quicksysselect")) {
+        for (name in arrayOf("scroll", "select", "back", "launch", "systembrowse", "favorite", "quicksysselect", "trophy")) {
             try {
                 ids[name] = app.assets.openFd("xmb/sounds/$name.wav").use { descriptor ->
                     created.load(descriptor, 1)
@@ -328,12 +328,17 @@ object XmbSound {
         }
     }
 
+    fun preload(context: Context) {
+        ensure(context)
+    }
+
     fun scroll(context: Context) = play(context, "scroll")
     fun select(context: Context) = play(context, "select")
     fun back(context: Context) = play(context, "back")
     fun launch(context: Context) = play(context, "launch")
     fun systemBrowse(context: Context) = play(context, "systembrowse")
     fun favorite(context: Context) = play(context, "favorite")
+    fun trophy(context: Context) = play(context, "trophy")
 }
 
 /**

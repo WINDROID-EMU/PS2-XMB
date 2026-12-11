@@ -896,7 +896,7 @@ data class OsdSettings(
     /** EmuCore/GS/OsdMessagesPos — transient OSD notifications (shader-compile
      *  popups, "settings applied", save-state, etc.). true = shown (TopLeft),
      *  false = hidden (None). Achievement popups are separate & unaffected. */
-    val osdShowMessages: Boolean = true,
+    val osdShowMessages: Boolean = false,
     /** EmuCore/GS/OsdShowGPUStats — GPU pipeline stats (VSI/PSI). Vulkan-only
      *  (GLES has no pipeline_statistics_query); default off since it's a niche
      *  diagnostic that adds per-frame query overhead. */

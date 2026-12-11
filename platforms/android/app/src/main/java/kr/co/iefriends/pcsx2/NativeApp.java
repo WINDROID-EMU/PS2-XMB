@@ -443,6 +443,9 @@ public class NativeApp {
 	 *  Returns JSON {"gameId":int,"items":[...]} or empty on failure/signed-out. */
 	public static native String getGameAchievementsForHash(String hash);
 
+	/** Drains queued native achievement notifications as a JSON array. */
+	public static native String pollAchievementNotifications();
+
 	/** Live RetroAchievements rich-presence string. Recomputed every
 	 *  second on the native side from the game's RAM. Empty when no game,
 	 *  no client, or RP not supported by the loaded set. */

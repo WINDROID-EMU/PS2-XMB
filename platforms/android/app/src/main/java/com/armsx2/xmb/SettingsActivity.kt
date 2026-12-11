@@ -517,6 +517,12 @@ class SettingsActivity : Activity() {
             PrefsHelper.KEY_SHOW_FPS, false
         ))
 
+        items.add(switchItem(
+            "Mensagens na Tela (OSD)",
+            "Exibe avisos do emulador na tela ao iniciar ou jogar",
+            PrefsHelper.KEY_SHOW_OSD_MESSAGES, false
+        ))
+
         items.add(actionItem(
             "Gerenciar Acesso a Arquivos",
             if (Environment.isExternalStorageManager()) "Concedido — pastas externas podem ser lidas" else
@@ -535,16 +541,16 @@ class SettingsActivity : Activity() {
         items.add(switchItem(
             "Debug Total (Log em Arquivo)",
             if (debugOn) "Gravando em ${PrefsHelper.getDebugLogFile(this).absolutePath}"
-            else "Registra tudo do emulador em DuckStation/duckstation_debug.log (deixa mais lento)",
+            else "Registra tudo do emulador em ARMSX2/armsx2_debug.log (deixa mais lento)",
             PrefsHelper.KEY_DEBUG_LOG, false
         ) { enabled ->
             ensureNativeInitialized()
             DebugLogger.onToggled(this, enabled)
             val msg = if (enabled) {
                 if (Environment.isExternalStorageManager())
-                    "Debug ativado: DuckStation/duckstation_debug.log"
+                    "Debug ativado: ARMSX2/armsx2_debug.log"
                 else
-                    "Debug ativado (sem acesso a todos os arquivos): Android/data/$packageName/files/DuckStation"
+                    "Debug ativado (sem acesso a todos os arquivos): Android/data/$packageName/files/ARMSX2"
             } else {
                 "Debug desativado"
             }
@@ -562,10 +568,10 @@ class SettingsActivity : Activity() {
 
         items.add(XmbItem(
             "Versão",
-            "DuckStation Android • arm64-v8a • XMB",
+            "ARMSX2 Android • arm64-v8a • XMB",
             "INFO", 0x99FFFFFF.toInt()
         ) {
-            Toast.makeText(this, "DuckStation XMB para Android (arm64-v8a)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "ARMSX2 XMB para Android (arm64-v8a)", Toast.LENGTH_SHORT).show()
         })
     }
 

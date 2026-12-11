@@ -596,7 +596,7 @@ object TorrentStoreManager {
     ): Pair<String?, String?> {
         return try {
             val jsonUrl = if ('?' in romDetailUrl) "$romDetailUrl&format=json" else "$romDetailUrl?format=json"
-            val headers = arrayOf("User-Agent: Mozilla/5.0 (Linux; Android 14) PirateStation/1.0")
+            val headers = arrayOf("User-Agent: Mozilla/5.0 (Linux; Android 14) ARMSX2/1.0")
             val resp = HttpHelper.request(jsonUrl, null, headers, 20)
             val code = (resp[0] as? String)?.toIntOrNull() ?: -1
             if (code !in 200..299) {
@@ -620,7 +620,7 @@ object TorrentStoreManager {
         diagnostics: MutableList<String>
     ): String? {
         return try {
-            val headers = arrayOf("User-Agent: Mozilla/5.0 (Linux; Android 14) PirateStation/1.0")
+            val headers = arrayOf("User-Agent: Mozilla/5.0 (Linux; Android 14) ARMSX2/1.0")
             val resp = HttpHelper.request(romDetailUrl, null, headers, 20)
             val code = (resp[0] as? String)?.toIntOrNull() ?: -1
             if (code !in 200..299) {
@@ -655,7 +655,7 @@ object TorrentStoreManager {
                 connectTimeout = 20_000
                 readTimeout = 60_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) PirateStation/1.0")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) ARMSX2/1.0")
             }
             val code = connection.responseCode
             if (code !in 200..299) {
@@ -778,7 +778,7 @@ object TorrentStoreManager {
             }
         }
         thread.isDaemon = true
-        thread.name = "PirateStation-TorrentMonitor"
+        thread.name = "ARMSX2-TorrentMonitor"
         monitorThread = thread
         thread.start()
     }
