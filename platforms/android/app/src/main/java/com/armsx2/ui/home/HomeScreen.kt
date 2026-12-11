@@ -154,6 +154,7 @@ fun HomeScreen(
     var overflowMenu by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
     var menuGame by remember { mutableStateOf<GameInfo?>(null) }
+    var deleteConfirmGame by remember { mutableStateOf<GameInfo?>(null) }
     // Separate from menuGame: the category sheet REPLACES the game menu rather than nesting
     // inside it, so the menu closes as this opens and B backs out of one modal, not two.
     var categoryGame by remember { mutableStateOf<GameInfo?>(null) }
@@ -1041,6 +1042,30 @@ fun HomeScreen(
         )
     }
 
+    deleteConfirmGame?.let { game ->
+        val deleteFailedMsg = str("games.delete.failed")
+        val title = game.displayTitle(EnglishTitles.enabled.value)
+        com.armsx2.ui.common.ConfirmOverlay(
+            title = str("games.delete.confirmTitle"),
+            message = str("games.delete.confirmBody").format(title),
+            confirmLabel = str("games.delete.confirmButton"),
+            destructive = true,
+            idPrefix = "delete-game",
+            onConfirm = {
+                deleteConfirmGame = null
+                scope.launch(Dispatchers.IO) {
+                    val ok = viewModel.deleteGame(game)
+                    if (!ok) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, deleteFailedMsg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            },
+            onDismiss = { deleteConfirmGame = null },
+        )
+    }
+
     menuGame?.let { game ->
         // Tri-state on purpose: null while identifying, blank when the image cannot be identified.
         // produceState alone cannot tell those apart — both are null — so an unidentifiable game
@@ -1241,6 +1266,10 @@ fun HomeScreen(
                 GameMenuAction("⚑", str("bugreport.menu.game"), "game-menu.report") {
                     menuGame = null
                     scope.launch { com.armsx2.ui.bugreport.BugReportFlow.openForGame(context, game) }
+                }
+                GameMenuAction("🗑️", str("games.delete"), "game-menu.delete") {
+                    menuGame = null
+                    deleteConfirmGame = game
                 }
             }
           }

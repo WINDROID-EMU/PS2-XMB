@@ -190,6 +190,31 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         state.value = buildState(state.value)
     }
 
+    /**
+     * Delete a game's file(s) from device storage and remove it from the library and recents.
+     * Returns true if the primary file was deleted.
+     */
+    fun deleteGame(game: GameInfo): Boolean {
+        val context = getApplication<Application>()
+        val uris = (listOf(game.uri) + game.discs).distinct()
+        var deletedAny = false
+        for (uri in uris) {
+            val ok = runCatching {
+                if (uri.scheme == "file") {
+                    uri.path?.let { java.io.File(it).delete() } ?: false
+                } else {
+                    androidx.documentfile.provider.DocumentFile.fromSingleUri(context, uri)?.delete() ?: false
+                }
+            }.getOrDefault(false)
+            if (ok) deletedAny = true
+        }
+        if (!deletedAny) return false
+        repository.removeFromRecent(game)
+        val remaining = state.value.allGames.filterNot { it.uri == game.uri }
+        state.value = buildState(state.value.copy(allGames = remaining))
+        return true
+    }
+
     private fun buildState(base: HomeUiState): HomeUiState {
         // Arcade games only narrows Recently Played as well as the library.
         val recents = repository.recentGames(base.allGames.filter(com.armsx2.ArcadeOnly::shows))
