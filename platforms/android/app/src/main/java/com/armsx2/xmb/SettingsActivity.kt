@@ -450,7 +450,7 @@ class SettingsActivity : Activity() {
                 onPrimary = {
                     NativeLib.nativeClearGameSettings(gameSerial)
                     rebuildItems()
-                    Toast.makeText(this, "Configurações do jogo restauradas", Toast.LENGTH_SHORT).show()
+                    XmbToast.show(this, "Configurações do jogo restauradas", Xmb.ICON_SYSTEM)
                 },
                 secondaryLabel = "Cancelar"
             )
@@ -554,7 +554,7 @@ class SettingsActivity : Activity() {
             } else {
                 "Debug desativado"
             }
-            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            XmbToast.show(this, msg, Xmb.ICON_SYSTEM, longDuration = true)
         })
 
         items.add(actionItem(
@@ -563,7 +563,7 @@ class SettingsActivity : Activity() {
             "↻", Xmb.PS1_YELLOW
         ) {
             PrefsHelper.applyAllSettingsToNative(this)
-            Toast.makeText(this, "Configurações aplicadas", Toast.LENGTH_SHORT).show()
+            XmbToast.show(this, "Configurações aplicadas", Xmb.ICON_SYSTEM)
         })
 
         items.add(XmbItem(
@@ -571,7 +571,7 @@ class SettingsActivity : Activity() {
             "ARMSX2 Android • arm64-v8a • XMB",
             "INFO", 0x99FFFFFF.toInt()
         ) {
-            Toast.makeText(this, "ARMSX2 XMB para Android (arm64-v8a)", Toast.LENGTH_SHORT).show()
+            XmbToast.show(this, "ARMSX2 XMB para Android (arm64-v8a)", Xmb.ICON_SYSTEM)
         })
     }
 
@@ -636,7 +636,7 @@ class SettingsActivity : Activity() {
             Thread {
                 val entries = NativeLib.nativeScanGames(dirs, true)
                 runOnUiThread {
-                    Toast.makeText(this, "${entries.size} jogo(s) encontrados", Toast.LENGTH_SHORT).show()
+                    XmbToast.show(this, "${entries.size} jogo(s) encontrados", Xmb.ICON_GAMES)
                 }
             }.start()
         })
@@ -914,7 +914,7 @@ class SettingsActivity : Activity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (loading.isShowing) loading.dismiss()
                 if (remoteList.isEmpty()) {
-                    Toast.makeText(this, "Nenhum driver encontrado ou sem conexão", Toast.LENGTH_LONG).show()
+                    XmbToast.show(this, "Nenhum driver encontrado ou sem conexão", Xmb.ICON_GRAPHICS_INGAME, longDuration = true)
                     return@runOnUiThread
                 }
                 val labels = remoteList.map { "${it.title} (${it.source})" }.toTypedArray()
@@ -940,10 +940,10 @@ class SettingsActivity : Activity() {
                             if (dlDialog.isShowing) dlDialog.dismiss()
                             if (installed != null) {
                                 PrefsHelper.prefs(this).edit().putString(PrefsHelper.KEY_CUSTOM_DRIVER_ID, installed.id).apply()
-                                Toast.makeText(this, "Driver instalado e ativado: ${installed.name}", Toast.LENGTH_SHORT).show()
+                                XmbToast.show(this, "Driver instalado e ativado: ${installed.name}", Xmb.ICON_GRAPHICS_INGAME)
                                 rebuildItems()
                             } else {
-                                Toast.makeText(this, "Falha ao baixar/instalar driver", Toast.LENGTH_LONG).show()
+                                XmbToast.show(this, "Falha ao baixar/instalar driver", Xmb.ICON_GRAPHICS_INGAME, longDuration = true)
                             }
                         }
                     }.start()
@@ -995,7 +995,7 @@ class SettingsActivity : Activity() {
             PrefsHelper.getTexturesDir(this),
             "DIR", 0x99FFFFFF.toInt()
         ) {
-            Toast.makeText(this, PrefsHelper.getTexturesDir(this), Toast.LENGTH_LONG).show()
+            XmbToast.show(this, PrefsHelper.getTexturesDir(this), Xmb.ICON_GRAPHICS_INGAME, longDuration = true)
         })
     }
 
@@ -1128,7 +1128,7 @@ class SettingsActivity : Activity() {
                 onPrimary = {
                     InputMapping.resetDefaults(this)
                     rebuildItems()
-                    Toast.makeText(this, "Controles físicos restaurados", Toast.LENGTH_SHORT).show()
+                    XmbToast.show(this, "Controles físicos restaurados", Xmb.ICON_SYSTEM)
                 },
                 secondaryLabel = "Cancelar"
             )
@@ -1550,10 +1550,10 @@ class SettingsActivity : Activity() {
                 val dest = File(File(filesDir, "bios").apply { mkdirs() }, fileName)
                 if (copyUriToFile(uri, dest)) {
                     PrefsHelper.prefs(this).edit().putString(PrefsHelper.KEY_BIOS_NAME, fileName).apply()
-                    Toast.makeText(this, "BIOS instalado: $fileName", Toast.LENGTH_SHORT).show()
+                    XmbToast.show(this, "BIOS instalado: $fileName", Xmb.ICON_SYSTEM)
                     rebuildItems()
                 } else {
-                    Toast.makeText(this, "Falha ao copiar o BIOS", Toast.LENGTH_LONG).show()
+                    XmbToast.show(this, "Falha ao copiar o BIOS", Xmb.ICON_SYSTEM, longDuration = true)
                 }
             }
 
@@ -1565,17 +1565,18 @@ class SettingsActivity : Activity() {
                     PrefsHelper.setGameDirs(this, dirs)
                     val dir = File(resolved)
                     if (!Environment.isExternalStorageManager() || !dir.canRead() || dir.listFiles() == null) {
-                        Toast.makeText(
+                        XmbToast.show(
                             this,
                             "Pasta adicionada, mas sem permissão de leitura. Conceda Acesso a Todos os Arquivos.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                            Xmb.ICON_SYSTEM,
+                            longDuration = true
+                        )
                     } else {
-                        Toast.makeText(this, "Pasta adicionada: $resolved", Toast.LENGTH_SHORT).show()
+                        XmbToast.show(this, "Pasta adicionada: $resolved", Xmb.ICON_GAMES)
                     }
                     rebuildItems()
                 } else {
-                    Toast.makeText(this, "Não foi possível resolver o caminho", Toast.LENGTH_LONG).show()
+                    XmbToast.show(this, "Não foi possível resolver o caminho", Xmb.ICON_SYSTEM, longDuration = true)
                 }
             }
 
@@ -1590,17 +1591,17 @@ class SettingsActivity : Activity() {
                     } else 0
                     if (reason == 5) {
                         dest.delete()
-                        Toast.makeText(this, "Arquivo inválido: não é um Lossless.dll legível", Toast.LENGTH_LONG).show()
+                        XmbToast.show(this, "Arquivo inválido: não é um Lossless.dll legível", Xmb.ICON_GRAPHICS_INGAME, longDuration = true)
                     } else {
                         PrefsHelper.prefs(this).edit()
                             .putString(PrefsHelper.KEY_LSFG_DLL_PATH, dest.absolutePath)
                             .apply()
                         PrefsHelper.applyAllSettingsToNative(this)
-                        Toast.makeText(this, "Lossless.dll importado com sucesso", Toast.LENGTH_SHORT).show()
+                        XmbToast.show(this, "Lossless.dll importado com sucesso", Xmb.ICON_GRAPHICS_INGAME)
                     }
                     rebuildItems()
                 } else {
-                    Toast.makeText(this, "Falha ao copiar Lossless.dll", Toast.LENGTH_LONG).show()
+                    XmbToast.show(this, "Falha ao copiar Lossless.dll", Xmb.ICON_GRAPHICS_INGAME, longDuration = true)
                 }
             }
 
@@ -1619,10 +1620,10 @@ class SettingsActivity : Activity() {
                         if (dialog.isShowing) dialog.dismiss()
                         if (installed != null) {
                             PrefsHelper.prefs(this).edit().putString(PrefsHelper.KEY_CUSTOM_DRIVER_ID, installed.id).apply()
-                            Toast.makeText(this, "Driver instalado e ativado: ${installed.name}", Toast.LENGTH_SHORT).show()
+                            XmbToast.show(this, "Driver instalado e ativado: ${installed.name}", Xmb.ICON_GRAPHICS_INGAME)
                             rebuildItems()
                         } else {
-                            Toast.makeText(this, "Falha ao instalar driver (.zip inválido)", Toast.LENGTH_LONG).show()
+                            XmbToast.show(this, "Falha ao instalar driver (.zip inválido)", Xmb.ICON_GRAPHICS_INGAME, longDuration = true)
                         }
                     }
                 }.start()

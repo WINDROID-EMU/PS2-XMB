@@ -98,11 +98,12 @@ class MainActivity : Activity() {
         }
 
         override fun onDownloadCompleted(task: TorrentStoreManager.DownloadTask) {
-            Toast.makeText(
+            XmbToast.show(
                 this@MainActivity,
                 "Download concluído: ${task.title}",
-                Toast.LENGTH_LONG
-            ).show()
+                Xmb.ICON_GAMES,
+                longDuration = true
+            )
             scanGames(invalidateCache = true)
             if (currentCategory == CATEGORY_STORE) {
                 rebuildItems()
@@ -345,7 +346,7 @@ class MainActivity : Activity() {
                             badgeColor = Color.WHITE,
                             iconAsset = Xmb.ICON_GAME
                         ) {
-                            Toast.makeText(this, "Use Sistema > Adicionar Pasta de Jogos", Toast.LENGTH_LONG).show()
+                            XmbToast.show(this, "Use Sistema > Adicionar Pasta de Jogos", Xmb.ICON_SYSTEM, longDuration = true)
                         }
                     )
                 }
@@ -645,7 +646,7 @@ class MainActivity : Activity() {
                     .putBoolean(PrefsHelper.KEY_COVER_URLS_SERIAL, serialNames.isChecked)
                     .apply()
                 if (urls.isEmpty()) {
-                    Toast.makeText(this, "Informe ao menos uma URL", Toast.LENGTH_LONG).show()
+                    XmbToast.show(this, "Informe ao menos uma URL", Xmb.ICON_GAMES, longDuration = true)
                 } else {
                     downloadCovers(urls.toTypedArray(), serialNames.isChecked)
                 }
@@ -655,17 +656,18 @@ class MainActivity : Activity() {
     }
 
     private fun downloadCovers(urls: Array<String>, useSerial: Boolean) {
-        Toast.makeText(this, "Baixando capas...", Toast.LENGTH_SHORT).show()
+        XmbToast.show(this, "Baixando capas...", Xmb.ICON_GAMES)
         Thread {
             val result = NativeLib.nativeDownloadCovers(urls, useSerial)
             val ok = result.startsWith("ok")
             val detail = result.substringAfter('\t', "")
             runOnUiThread {
-                Toast.makeText(
+                XmbToast.show(
                     this@MainActivity,
                     if (ok) "Capas salvas: $detail" else "Falha ao baixar: $detail",
-                    Toast.LENGTH_LONG
-                ).show()
+                    Xmb.ICON_GAMES,
+                    longDuration = true
+                )
                 if (ok && detail != "0")
                     scanGames(invalidateCache = false)
             }
@@ -1133,18 +1135,19 @@ class MainActivity : Activity() {
                     PrefsHelper.setGameDirs(this, dirs)
                     val dir = File(resolved)
                     if (!Environment.isExternalStorageManager() || !dir.canRead() || dir.listFiles() == null) {
-                        Toast.makeText(
+                        XmbToast.show(
                             this,
                             "Pasta adicionada, mas sem permissão de leitura. Conceda Acesso a Todos os Arquivos.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                            Xmb.ICON_SYSTEM,
+                            longDuration = true
+                        )
                         checkStoragePermission()
                     } else {
-                        Toast.makeText(this, "Pasta adicionada: $resolved", Toast.LENGTH_SHORT).show()
+                        XmbToast.show(this, "Pasta adicionada: $resolved", Xmb.ICON_GAMES)
                     }
                     scanGames(invalidateCache = true)
                 } else {
-                    Toast.makeText(this, "Não foi possível resolver o caminho da pasta", Toast.LENGTH_LONG).show()
+                    XmbToast.show(this, "Não foi possível resolver o caminho da pasta", Xmb.ICON_SYSTEM, longDuration = true)
                 }
             }
 
@@ -1152,14 +1155,14 @@ class MainActivity : Activity() {
                 val fileName = queryDisplayName(uri) ?: "game.bin"
                 val gamesDir = File(filesDir, "games").apply { mkdirs() }
                 val dest = File(gamesDir, fileName)
-                Toast.makeText(this, "Abrindo $fileName...", Toast.LENGTH_SHORT).show()
+                XmbToast.show(this, "Abrindo $fileName...", Xmb.ICON_GAMES)
                     Thread {
                     val ok = copyUriToFile(uri, dest)
                     runOnUiThread {
                         if (ok) {
                             launchGame(dest.absolutePath)
                         } else {
-                            Toast.makeText(this, "Falha ao abrir o arquivo", Toast.LENGTH_LONG).show()
+                            XmbToast.show(this, "Falha ao abrir o arquivo", Xmb.ICON_GAMES, longDuration = true)
                         }
                     }
                 }.start()
@@ -1168,14 +1171,14 @@ class MainActivity : Activity() {
             REQUEST_PICK_TORRENT -> {
                 val fileName = queryDisplayName(uri) ?: "catalog.torrent"
                 val dest = File(StoreCatalog.cacheDir(this), fileName)
-                Toast.makeText(this, "Carregando $fileName...", Toast.LENGTH_SHORT).show()
+                XmbToast.show(this, "Carregando $fileName...", Xmb.ICON_GAMES)
                 Thread {
                     val ok = copyUriToFile(uri, dest)
                     runOnUiThread {
                         if (ok) {
                             loadStoreSource("file://${dest.absolutePath}")
                         } else {
-                            Toast.makeText(this, "Falha ao ler arquivo $fileName", Toast.LENGTH_LONG).show()
+                            XmbToast.show(this, "Falha ao ler arquivo $fileName", Xmb.ICON_GAMES, longDuration = true)
                         }
                     }
                 }.start()
@@ -1289,17 +1292,17 @@ class MainActivity : Activity() {
                 storeLoading = false
                 if (result.errorMessage != null) {
                     storeErrorMessage = result.errorMessage
-                    Toast.makeText(this, result.errorMessage, Toast.LENGTH_LONG).show()
+                    XmbToast.show(this, result.errorMessage, Xmb.ICON_GAMES, longDuration = true)
                 } else {
                     storeCatalogItems.clear()
                     storeCatalogItems.addAll(result.items)
                     storeCachedTorrentBytes = result.cachedTorrentBytes
                     storeErrorMessage = null
-                    Toast.makeText(
+                    XmbToast.show(
                         this,
                         "Catálogo carregado: ${result.items.size} jogos",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                        Xmb.ICON_GAMES
+                    )
                 }
                 if (currentCategory == CATEGORY_STORE) {
                     rebuildItems()
@@ -1598,7 +1601,7 @@ class MainActivity : Activity() {
     private fun showStoreDownloadsDialog() {
         val tasks = TorrentStoreManager.getAllTasks()
         if (tasks.isEmpty()) {
-            Toast.makeText(this, "Nenhum download na fila.", Toast.LENGTH_SHORT).show()
+            XmbToast.show(this, "Nenhum download na fila.", Xmb.ICON_GAMES)
             return
         }
 
@@ -1753,7 +1756,7 @@ class MainActivity : Activity() {
                             romDetailUrl = item.romDetailUrl,
                             cachedTorrentBytes = storeCachedTorrentBytes
                         )
-                        Toast.makeText(this, "Download iniciado: ${item.title}", Toast.LENGTH_SHORT).show()
+                        XmbToast.show(this, "Download iniciado: ${item.title}", Xmb.ICON_GAMES)
                     },
                     secondaryLabel = "Cancelar"
                 )

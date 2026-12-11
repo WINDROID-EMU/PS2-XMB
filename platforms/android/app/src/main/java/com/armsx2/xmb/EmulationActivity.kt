@@ -418,7 +418,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             }
             InputMapping.HotkeyAction.FAST_FORWARD_TOGGLE -> {
                 toggleFastForward()
-                Toast.makeText(this, if (fastForward) "Fast Forward: ON" else "Fast Forward: OFF", Toast.LENGTH_SHORT).show()
+                XmbToast.show(this, if (fastForward) "Fast Forward: ON" else "Fast Forward: OFF", Xmb.ICON_GRAPHICS_INGAME)
             }
             InputMapping.HotkeyAction.FAST_FORWARD_HOLD -> {
                 fastForwardHeldByHotkey = true
@@ -427,23 +427,23 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             }
             InputMapping.HotkeyAction.QUICK_SAVE -> {
                 NativeLib.nativeSaveState(1)
-                Toast.makeText(this, "Salvo no Slot 1", Toast.LENGTH_SHORT).show()
+                XmbToast.show(this, "Salvo no Slot 1", Xmb.ICON_SAVESTATE_INGAME)
             }
             InputMapping.HotkeyAction.QUICK_LOAD -> {
                 NativeLib.nativeLoadState(1)
-                Toast.makeText(this, "Carregado Slot 1", Toast.LENGTH_SHORT).show()
+                XmbToast.show(this, "Carregado Slot 1", Xmb.ICON_SAVESTATE_INGAME)
             }
             InputMapping.HotkeyAction.UNDO_LOAD -> {
                 NativeLib.nativeUndoLoadState()
-                Toast.makeText(this, "Load State desfeito", Toast.LENGTH_SHORT).show()
+                XmbToast.show(this, "Load State desfeito", Xmb.ICON_SAVESTATE_INGAME)
             }
             InputMapping.HotkeyAction.SCREENSHOT -> {
                 NativeLib.nativeSaveScreenshot()
-                Toast.makeText(this, "Screenshot salva", Toast.LENGTH_SHORT).show()
+                XmbToast.show(this, "Screenshot salva", Xmb.ICON_GRAPHICS_INGAME)
             }
             InputMapping.HotkeyAction.RESET_CONSOLE -> {
                 NativeLib.nativeReset()
-                Toast.makeText(this, "Console resetado", Toast.LENGTH_SHORT).show()
+                XmbToast.show(this, "Console resetado", Xmb.ICON_SYSTEM)
             }
             InputMapping.HotkeyAction.TOGGLE_ANALOG -> {
                 NativeLib.nativeSetControllerButton(0, NativeLib.BTN_ANALOG, true)
@@ -1197,7 +1197,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                         putExtra(SettingsActivity.EXTRA_GAME_TITLE, info[1])
                     })
                 } else {
-                    Toast.makeText(this, "Serial do jogo indisponível", Toast.LENGTH_SHORT).show()
+                    XmbToast.show(this, "Serial do jogo indisponível", Xmb.ICON_SYSTEM)
                 }
             })
         }
@@ -1363,11 +1363,11 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                     releaseNetplayWifiLock()
                 }
                 statusView.text = NativeLib.nativeNetplayGetStatus()
-                Toast.makeText(
+                XmbToast.show(
                     this@EmulationActivity,
                     if (ok) "Host LAN iniciado em $localIp:$port" else "Falha ao iniciar Host LAN",
-                    Toast.LENGTH_SHORT
-                ).show()
+                    Xmb.ICON_UI
+                )
             }
         }
         layout.addView(hostBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
@@ -1385,11 +1385,11 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             setOnClickListener {
                 val endpoint = endpointInput.text.toString().trim()
                 if (endpoint.isEmpty()) {
-                    Toast.makeText(
+                    XmbToast.show(
                         this@EmulationActivity,
                         "Aguarde encontrar o Host na LAN ou digite IP:Porta",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                        Xmb.ICON_UI
+                    )
                     return@setOnClickListener
                 }
                 val bindPort = portInput.text.toString().trim().toIntOrNull() ?: 0
@@ -1398,11 +1398,11 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 val ok = NativeLib.nativeNetplayJoinHostWithId(endpoint, bindPort, delay, parseSessionId())
                 if (!ok) releaseNetplayWifiLock()
                 statusView.text = NativeLib.nativeNetplayGetStatus()
-                Toast.makeText(
+                XmbToast.show(
                     this@EmulationActivity,
                     if (ok) "Conectando a $endpoint" else "Falha ao conectar em $endpoint",
-                    Toast.LENGTH_SHORT
-                ).show()
+                    Xmb.ICON_UI
+                )
             }
         }
         layout.addView(joinBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
@@ -1438,7 +1438,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 NativeLib.nativeNetplayLeave()
                 releaseNetplayWifiLock()
                 statusView.text = NativeLib.nativeNetplayGetStatus()
-                Toast.makeText(this@EmulationActivity, "Sessão encerrada", Toast.LENGTH_SHORT).show()
+                XmbToast.show(this@EmulationActivity, "Sessão encerrada", Xmb.ICON_UI)
             }
         }
         layout.addView(leaveBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
@@ -1531,7 +1531,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 setPadding(dp(14), dp(7), dp(14), dp(7))
                 setOnClickListener {
                     NativeLib.nativeSaveState(slot)
-                    Toast.makeText(this@EmulationActivity, "Salvo no Slot $slot", Toast.LENGTH_SHORT).show()
+                    XmbToast.show(this@EmulationActivity, "Salvo no Slot $slot", Xmb.ICON_SAVESTATE_INGAME)
                     dialog.dismiss()
                     resumeFromMenu()
                 }
@@ -1549,7 +1549,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 setPadding(dp(14), dp(7), dp(14), dp(7))
                 setOnClickListener {
                     NativeLib.nativeLoadState(slot)
-                    Toast.makeText(this@EmulationActivity, "Carregado Slot $slot", Toast.LENGTH_SHORT).show()
+                    XmbToast.show(this@EmulationActivity, "Carregado Slot $slot", Xmb.ICON_SAVESTATE_INGAME)
                     dialog.dismiss()
                     resumeFromMenu()
                 }
@@ -1568,7 +1568,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             setPadding(dp(14), dp(10), dp(14), dp(10))
             setOnClickListener {
                 NativeLib.nativeUndoLoadState()
-                Toast.makeText(this@EmulationActivity, "Load State desfeito", Toast.LENGTH_SHORT).show()
+                XmbToast.show(this@EmulationActivity, "Load State desfeito", Xmb.ICON_SAVESTATE_INGAME)
                 dialog.dismiss()
                 resumeFromMenu()
             }

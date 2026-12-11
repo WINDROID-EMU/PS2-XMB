@@ -58,7 +58,7 @@ object UpdateChecker {
 
     fun checkForUpdates(activity: Activity, manual: Boolean) {
         if (manual)
-            Toast.makeText(activity, "Verificando atualizações no GitHub...", Toast.LENGTH_SHORT).show()
+            XmbToast.show(activity, "Verificando atualizações no GitHub...", Xmb.ICON_UPDATE_CHECK)
 
         Thread {
             try {

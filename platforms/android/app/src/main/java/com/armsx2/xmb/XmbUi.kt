@@ -44,6 +44,7 @@ import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import java.time.LocalDate
@@ -1665,6 +1666,133 @@ object XmbDialog {
         )
         initialFocusView?.post { initialFocusView?.requestFocus() }
         return dialog
+    }
+}
+
+/**
+ * Native PS3 XMB-styled non-intrusive notification pill (replaces Android system Toast).
+ */
+object XmbToast {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activePopup: PopupWindow? = null
+    private var dismissRunnable: Runnable? = null
+
+    fun show(
+        activity: Activity,
+        message: String,
+        iconAsset: String? = null,
+        longDuration: Boolean = false
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val runOnUi = Runnable {
+            if (activity.isFinishing || activity.isDestroyed) return@Runnable
+            val anchor = activity.window?.decorView ?: return@Runnable
+            if (anchor.windowToken == null) return@Runnable
+
+            dismissCurrent()
+
+            val d = activity.resources.displayMetrics.density
+            fun dp(v: Float): Int = (v * d).toInt()
+
+            val pill = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12f), dp(8f), dp(16f), dp(8f))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(6f).toFloat()
+                    setColor(Color.argb(0xEA, 0x10, 0x16, 0x24))
+                    setStroke(dp(1f).coerceAtLeast(1), Color.argb(0xAA, 0x9D, 0xB7, 0xFF))
+                }
+                alpha = 0f
+                translationX = dp(24f).toFloat()
+            }
+
+            val bmp = iconAsset?.let { XmbGlyphs.bitmap(activity, it) }
+            if (bmp != null) {
+                pill.addView(ImageView(activity).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setImageBitmap(bmp)
+                }, LinearLayout.LayoutParams(dp(22f), dp(22f)).apply {
+                    rightMargin = dp(9f)
+                })
+            } else {
+                pill.addView(View(activity).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Xmb.ACCENT)
+                    }
+                }, LinearLayout.LayoutParams(dp(7f), dp(7f)).apply {
+                    rightMargin = dp(9f)
+                })
+            }
+
+            pill.addView(TextView(activity).apply {
+                text = message
+                textSize = 13f
+                typeface = Xmb.bold(activity)
+                setTextColor(Color.WHITE)
+                maxWidth = dp(340f)
+                Xmb.shadow(this)
+            })
+
+            val popup = PopupWindow(
+                pill,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                false
+            ).apply {
+                isTouchable = false
+                isFocusable = false
+                isOutsideTouchable = false
+                elevation = dp(8f).toFloat()
+            }
+
+            try {
+                popup.showAtLocation(anchor, Gravity.TOP or Gravity.END, dp(20f), dp(20f))
+            } catch (_: Throwable) {
+                return@Runnable
+            }
+            activePopup = popup
+
+            pill.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(180L)
+                .setInterpolator(AccelerateDecelerateInterpolator())
+                .start()
+
+            val holdMs = if (longDuration) 3200L else 2000L
+            val r = Runnable {
+                pill.animate()
+                    .alpha(0f)
+                    .translationX(dp(16f).toFloat())
+                    .setDuration(180L)
+                    .withEndAction {
+                        if (activePopup === popup) {
+                            try { popup.dismiss() } catch (_: Throwable) {}
+                            activePopup = null
+                        }
+                    }
+                    .start()
+            }
+            dismissRunnable = r
+            mainHandler.postDelayed(r, holdMs)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runOnUi.run()
+        } else {
+            mainHandler.post(runOnUi)
+        }
+    }
+
+    private fun dismissCurrent() {
+        dismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        dismissRunnable = null
+        activePopup?.let {
+            try { it.dismiss() } catch (_: Throwable) {}
+        }
+        activePopup = null
     }
 }
 
