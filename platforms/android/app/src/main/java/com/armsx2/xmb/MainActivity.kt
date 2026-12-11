@@ -513,7 +513,8 @@ class MainActivity : Activity() {
 
         val githubBitmap = XmbGlyphs.bitmap(this, Xmb.ICON_GITHUB)
         val githubAuthors = listOf(
-            "Stenzek" to "https://github.com/stenzek/duckstation",
+            "PCSX2" to "https://github.com/PCSX2/pcsx2",
+            "ARMSX2" to "https://github.com/ARMSX2/ARMSX2",
             "jovemlcxx" to "https://github.com/jovemlcxx/es-theme-xmb-fcamod",
             "WINDROID-EMU" to "https://github.com/WINDROID-EMU/PS2-XMB"
         )
