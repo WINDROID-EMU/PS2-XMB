@@ -732,7 +732,7 @@ class XmbCategoryBar(context: Context) : HorizontalScrollView(context) {
 /** One row of the vertical XMB item column. */
 class XmbItem(
     val title: String,
-    val subtitle: String,
+    val subtitle: CharSequence,
     val badge: String,
     val badgeColor: Int = Color.WHITE,
     val cover: Ps1CoverData? = null,

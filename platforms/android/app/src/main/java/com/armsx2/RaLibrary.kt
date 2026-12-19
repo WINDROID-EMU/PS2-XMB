@@ -305,6 +305,84 @@ object RaLibrary {
         }.getOrNull()
     }
 
+    /**
+     * Normalizes a PS2 game title (from Redump/Store or RetroAchievements) so regional/punctuation
+     * differences like "Title - Subtitle (USA)" and "Title: Subtitle" match reliably.
+     */
+    fun normalizeTitleForMatching(raw: String): String {
+        var s = raw
+            .replace(Regex("""\([^)]*\)"""), " ")
+            .replace(Regex("""\[[^\]]*\]"""), " ")
+            .trim()
+        val trailingArticle = Regex("""^(.+?),\s*The(\s*[-:].*|$)""", RegexOption.IGNORE_CASE)
+            .find(s)
+        if (trailingArticle != null) {
+            s = "The ${trailingArticle.groupValues[1]}${trailingArticle.groupValues[2]}"
+        }
+        s = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+            .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+            .replace("&", " and ")
+            .replace("'", "")
+            .replace("’", "")
+            .replace(Regex("""[^a-zA-Z0-9]+"""), " ")
+            .lowercase(java.util.Locale.US)
+            .trim()
+        return s
+    }
+
+    /**
+     * Returns normalized titles of PS2 games with published RetroAchievements sets from the
+     * cached [CATALOG_FILE] on disk, without making network requests.
+     */
+    fun cachedSupportedPs2Titles(context: Context): Set<String> {
+        val file = File(MainActivityRuntime.assetCopyRoot(context), CATALOG_FILE)
+        if (!file.isFile) return emptySet()
+        val body = runCatching { file.readText() }.getOrNull().orEmpty()
+        return parseSupportedTitlesFromCatalog(body)
+    }
+
+    /**
+     * Ensures the PS2 RetroAchievements catalog is loaded (fetching in background if [configured]
+     * and missing/stale) and delivers the normalized supported titles on the main thread.
+     */
+    fun ensureSupportedPs2Titles(context: Context, onLoaded: (Set<String>) -> Unit) {
+        val appContext = context.applicationContext
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        kotlin.concurrent.thread(isDaemon = true, name = "ra-store-catalog") {
+            if (configured()) {
+                loadOrFetchCatalog(appContext, userName, webApiKey)
+            }
+            val titles = cachedSupportedPs2Titles(appContext)
+            if (titles.isNotEmpty()) {
+                mainHandler.post { onLoaded(titles) }
+            }
+        }
+    }
+
+    private fun parseSupportedTitlesFromCatalog(body: String): Set<String> {
+        if (body.isEmpty()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(body)
+            val titles = HashSet<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val g = arr.optJSONObject(i) ?: continue
+                val total = g.optInt("NumAchievements", g.optInt("numAchievements", 0))
+                if (total <= 0) continue
+                val title = g.optString("Title", g.optString("title", "")).trim()
+                if (title.isEmpty() || title.startsWith("~") ||
+                    title.contains("[Subset", ignoreCase = true)
+                ) {
+                    continue
+                }
+                val normalized = normalizeTitleForMatching(title)
+                if (normalized.isNotEmpty()) {
+                    titles.add(normalized)
+                }
+            }
+            titles
+        }.getOrDefault(emptySet())
+    }
+
     // ---- user progress ----------------------------------------------------------------------
 
     /** RA game id -> (softcore awarded, hardcore awarded). */

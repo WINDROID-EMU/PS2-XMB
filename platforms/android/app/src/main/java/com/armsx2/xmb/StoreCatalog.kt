@@ -32,7 +32,8 @@ object StoreCatalog {
         val coverUrl: String?,
         val sourceUrl: String,
         val isHttpDirect: Boolean,
-        val romDetailUrl: String? = null
+        val romDetailUrl: String? = null,
+        val hasAchievements: Boolean = false
     )
 
     data class LoadResult(
@@ -360,6 +361,9 @@ object StoreCatalog {
             if (!item.romDetailUrl.isNullOrEmpty()) {
                 obj.put("romDetailUrl", item.romDetailUrl)
             }
+            if (item.hasAchievements) {
+                obj.put("hasAchievements", true)
+            }
             if (item.isHttpDirect) {
                 obj.put("downloadUrl", item.sourceUrl)
             } else {
@@ -443,6 +447,9 @@ object StoreCatalog {
             val fileIndex = obj.optInt("fileIndex", -1)
             val filePath = obj.optString("filePath", fileName)
             val romDetailUrl = obj.optString("romDetailUrl", "").ifEmpty { null }
+            val hasAchievements = obj.optBoolean("hasAchievements", false) ||
+                obj.optInt("numAchievements", 0) > 0 ||
+                obj.optInt("achievementsGameId", 0) > 0
             val isDirect = downloadUrl.isNotEmpty()
 
             items.add(
@@ -457,7 +464,8 @@ object StoreCatalog {
                     coverUrl = coverUrl,
                     sourceUrl = if (isDirect) downloadUrl else torrentUrl,
                     isHttpDirect = isDirect,
-                    romDetailUrl = romDetailUrl
+                    romDetailUrl = romDetailUrl,
+                    hasAchievements = hasAchievements
                 )
             )
         }

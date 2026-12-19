@@ -1175,14 +1175,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             iconAsset = Xmb.ICON_SAVESTATE_INGAME) {
             showSaveStateMenuDialog()
         })
-        items.add(XmbItem(
-            "Fast Forward", if (fastForward) "Ativado" else "Desativado",
-            if (fastForward) "ON" else "OFF", Xmb.PS1_YELLOW,
-            iconAsset = Xmb.ICON_FASTFORWARD_INGAME
-        ) {
-            toggleFastForward()
-            hidePauseMenu()
-        })
         items.add(XmbItem("Gráficos e Texturas", "Resolução, PGXP, proporção e texturas (ao vivo)", "GPU", Xmb.PS1_SQUARE,
             iconAsset = Xmb.ICON_GRAPHICS_INGAME) {
             showLiveGraphicsAndTexturesDialog()

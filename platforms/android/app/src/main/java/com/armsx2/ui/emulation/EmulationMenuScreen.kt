@@ -916,13 +916,6 @@ private fun SessionPane(state: EmulationMenuUiState, viewModel: EmulationMenuVie
     val gsDumpQueued = str("gsdump.quick.queued")
     val actions = listOf(
         MenuAction(str("action.resume"), str("action.play"), "▶", Success, key = "resume", action = viewModel::resume),
-        MenuAction(
-            str("action.fastForward"),
-            if (MainActivityRuntime.fastForwardToggleActive) str("action.fastForward.on") else str("action.fastForward.detail"),
-            "⏩",
-            if (MainActivityRuntime.fastForwardToggleActive) Success else null,
-            key = "fastForward",
-        ) { MainActivityRuntime.instance?.toggleFastForward(); viewModel.resume() },
         MenuAction(str("memcard.restart"), str("action.reset"), "↻", null, key = "restart", action = MainActivityRuntime::restart),
         MenuAction(str("action.swapDisc"), str("action.swapDisc.detail"), "⏏", null, key = "swapDisc", action = DiscSwap::open),
         // Here and not only in Settings > Renderer, where it sat at the bottom of a long page:

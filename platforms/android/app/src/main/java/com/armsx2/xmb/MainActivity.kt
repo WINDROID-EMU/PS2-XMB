@@ -2,8 +2,11 @@ package com.armsx2.xmb
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
@@ -12,6 +15,9 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.style.ImageSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -30,6 +36,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.armsx2.R
+import com.armsx2.RaLibrary
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -89,6 +96,8 @@ class MainActivity : Activity() {
     private var storeLoading: Boolean = false
     private var storeErrorMessage: String? = null
     private var storeMaxDisplayCount: Int = 80
+    private var storeAchievementTitles: Set<String> = emptySet()
+    private var storeAchievementCatalogRequested: Boolean = false
 
     private val storeDownloadListener = object : TorrentStoreManager.Listener {
         override fun onDownloadsUpdated() {
@@ -1091,8 +1100,14 @@ class MainActivity : Activity() {
 
     private fun showGameOptionsDialog(game: GameEntry) {
         val options = mutableListOf("Iniciar Jogo", "Configurações do Jogo")
-        if (game.numAchievements > 0)
+        val achievementsIndex = if (game.numAchievements > 0) {
             options.add("Conquistas (${game.unlockedAchievements}/${game.numAchievements})")
+            options.lastIndex
+        } else {
+            -1
+        }
+        options.add("Excluir Jogo")
+        val deleteIndex = options.lastIndex
         XmbDialog.showItems(
             activity = this,
             title = game.title,
@@ -1106,7 +1121,29 @@ class MainActivity : Activity() {
                     putExtra(SettingsActivity.EXTRA_GAME_SERIAL, game.serial)
                     putExtra(SettingsActivity.EXTRA_GAME_TITLE, game.title)
                 })
-                2 -> showGameAchievementsDialog(game)
+                achievementsIndex -> showGameAchievementsDialog(game)
+                deleteIndex -> confirmDeleteGame(game)
+            }
+        }
+    }
+
+    private fun confirmDeleteGame(game: GameEntry) {
+        XmbDialog.showItems(
+            activity = this,
+            title = "Excluir \"${game.title}\" do armazenamento?",
+            iconAsset = Xmb.ICON_GAME,
+            items = arrayOf("Excluir"),
+            cancelLabel = "Cancelar"
+        ) { which ->
+            if (which == 0) {
+                val file = File(game.path)
+                val deleted = runCatching { !file.exists() || file.delete() }.getOrDefault(false)
+                if (deleted) {
+                    XmbToast.show(this, "Jogo excluído", Xmb.ICON_GAMES)
+                    scanGames(invalidateCache = true)
+                } else {
+                    XmbToast.show(this, "Não foi possível excluir o arquivo do jogo", Xmb.ICON_SYSTEM)
+                }
             }
         }
     }
@@ -1434,6 +1471,7 @@ class MainActivity : Activity() {
 
         val downloadDir = PrefsHelper.getStoreDownloadDir(this)
         val shown = filtered.take(storeMaxDisplayCount)
+        refreshStoreAchievementTitles()
 
         for (entry in shown) {
             val key = TorrentStoreManager.taskKey(entry.sourceUrl, entry.fileIndex, entry.fileName)
@@ -1451,7 +1489,10 @@ class MainActivity : Activity() {
             val isInstalled = installedFile.isFile &&
                 (entry.sizeBytes <= 0L || installedFile.length() >= entry.sizeBytes)
 
-            val subtitle = when (task?.state) {
+            val hasAchievements = storeItemHasAchievements(entry)
+            val sizeText = StoreCatalog.formatSize(entry.sizeBytes)
+
+            val subtitle: CharSequence = when (task?.state) {
                 TorrentStoreManager.DownloadState.FETCHING_METADATA ->
                     "Conectando aos peers / obtendo metadados..."
                 TorrentStoreManager.DownloadState.DOWNLOADING -> {
@@ -1465,16 +1506,36 @@ class MainActivity : Activity() {
                     "Baixando $pct% • $speedText • ${task.numSeeds} seeds"
                 }
                 TorrentStoreManager.DownloadState.PAUSED ->
-                    "Pausado (${(task.progress * 100f).toInt()}%) • ${StoreCatalog.formatSize(entry.sizeBytes)}"
+                    formatStoreSubtitleWithTrophy(
+                        prefix = "Pausado (${(task.progress * 100f).toInt()}%) • ",
+                        sizeText = sizeText,
+                        suffix = null,
+                        hasAchievements = hasAchievements
+                    )
                 TorrentStoreManager.DownloadState.ERROR ->
                     "Erro: ${task.errorMessage ?: "falha no download"}"
                 TorrentStoreManager.DownloadState.COMPLETED ->
-                    "Instalado • ${StoreCatalog.formatSize(entry.sizeBytes)}"
+                    formatStoreSubtitleWithTrophy(
+                        prefix = "Instalado • ",
+                        sizeText = sizeText,
+                        suffix = null,
+                        hasAchievements = hasAchievements
+                    )
                 null, TorrentStoreManager.DownloadState.QUEUED -> {
                     if (isInstalled) {
-                        "Instalado • ${StoreCatalog.formatSize(entry.sizeBytes)}"
+                        formatStoreSubtitleWithTrophy(
+                            prefix = "Instalado • ",
+                            sizeText = sizeText,
+                            suffix = null,
+                            hasAchievements = hasAchievements
+                        )
                     } else {
-                        "${entry.region} • ${StoreCatalog.formatSize(entry.sizeBytes)} • Toque para baixar"
+                        formatStoreSubtitleWithTrophy(
+                            prefix = "${entry.region} • ",
+                            sizeText = sizeText,
+                            suffix = " • Toque para baixar",
+                            hasAchievements = hasAchievements
+                        )
                     }
                 }
             }
@@ -1523,6 +1584,86 @@ class MainActivity : Activity() {
                 }
             )
         }
+    }
+
+    private fun refreshStoreAchievementTitles() {
+        val merged = HashSet<String>(RaLibrary.cachedSupportedPs2Titles(this))
+        for (game in allGames) {
+            if (game.numAchievements > 0 || game.achievementsGameId > 0) {
+                RaLibrary.normalizeTitleForMatching(game.title)
+                    .takeIf { it.isNotEmpty() }?.let { merged.add(it) }
+                RaLibrary.normalizeTitleForMatching(StoreCatalog.cleanTitleFromFileName(File(game.path).name))
+                    .takeIf { it.isNotEmpty() }?.let { merged.add(it) }
+            }
+        }
+        storeAchievementTitles = merged
+
+        if (!storeAchievementCatalogRequested && RaLibrary.configured()) {
+            storeAchievementCatalogRequested = true
+            RaLibrary.ensureSupportedPs2Titles(this) { titles ->
+                if (titles.isNotEmpty()) {
+                    storeAchievementTitles = storeAchievementTitles + titles
+                    if (currentCategory == CATEGORY_STORE) {
+                        rebuildItems()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun storeItemHasAchievements(entry: StoreCatalog.StoreItem): Boolean {
+        if (entry.hasAchievements) return true
+        if (storeAchievementTitles.isEmpty()) return false
+        val normalized = RaLibrary.normalizeTitleForMatching(entry.title)
+        return normalized.isNotEmpty() && normalized in storeAchievementTitles
+    }
+
+    private fun formatStoreSubtitleWithTrophy(
+        prefix: String,
+        sizeText: String,
+        suffix: String?,
+        hasAchievements: Boolean
+    ): CharSequence {
+        if (!hasAchievements) {
+            return if (suffix != null) "$prefix$sizeText$suffix" else "$prefix$sizeText"
+        }
+        val sb = SpannableStringBuilder(prefix).append(sizeText)
+        val bitmap = XmbGlyphs.bitmap(this, Xmb.ICON_ACHIEVEMENTS)
+        if (bitmap != null) {
+            val iconSizePx = Xmb.dp(this, 13f)
+            val drawable = BitmapDrawable(resources, bitmap).apply {
+                setBounds(0, 0, iconSizePx, iconSizePx)
+            }
+            sb.append(" ")
+            val spanStart = sb.length
+            sb.append(" ")
+            val span = object : ImageSpan(drawable, ALIGN_BOTTOM) {
+                override fun draw(
+                    canvas: Canvas,
+                    text: CharSequence,
+                    start: Int,
+                    end: Int,
+                    x: Float,
+                    top: Int,
+                    y: Int,
+                    bottom: Int,
+                    paint: Paint
+                ) {
+                    val b = drawable
+                    canvas.save()
+                    val fm = paint.fontMetricsInt
+                    val transY = y + (fm.descent + fm.ascent - b.bounds.height()) / 2f
+                    canvas.translate(x, transY)
+                    b.draw(canvas)
+                    canvas.restore()
+                }
+            }
+            sb.setSpan(span, spanStart, sb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (suffix != null) {
+            sb.append(suffix)
+        }
+        return sb
     }
 
     private fun showStoreSourceDialog() {
