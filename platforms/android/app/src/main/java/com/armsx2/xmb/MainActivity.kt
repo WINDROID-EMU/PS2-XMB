@@ -1,7 +1,10 @@
 package com.armsx2.xmb
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -52,6 +55,7 @@ class MainActivity : Activity() {
         private const val REQUEST_PICK_FOLDER = 2001
         private const val REQUEST_OPEN_FILE = 2002
         private const val REQUEST_PICK_TORRENT = 2003
+        private const val REQUEST_POST_NOTIFICATIONS = 2004
         private const val CATEGORY_GAMES = 0
         private const val CATEGORY_STORE = 1
         private const val CATEGORY_SYSTEM = 2
@@ -1793,7 +1797,10 @@ class MainActivity : Activity() {
                         iconAsset = Xmb.ICON_UPDATES,
                         message = chosen.errorMessage ?: "Download pausado (${(chosen.progress * 100f).toInt()}%).",
                         primaryLabel = "Retomar",
-                        onPrimary = { TorrentStoreManager.resumeDownload(this, chosen.key) },
+                        onPrimary = {
+                            ensureNotificationPermissionForDownloads()
+                            TorrentStoreManager.resumeDownload(this, chosen.key)
+                        },
                         neutralLabel = "Cancelar e Apagar",
                         onNeutral = { TorrentStoreManager.cancelDownload(chosen.key, deletePartialFile = true) },
                         secondaryLabel = "Fechar"
@@ -1871,7 +1878,10 @@ class MainActivity : Activity() {
                     message = details,
                     customContent = progressBox,
                     primaryLabel = "Retomar Download",
-                    onPrimary = { TorrentStoreManager.resumeDownload(this, key) },
+                    onPrimary = {
+                        ensureNotificationPermissionForDownloads()
+                        TorrentStoreManager.resumeDownload(this, key)
+                    },
                     neutralLabel = "Cancelar",
                     onNeutral = { TorrentStoreManager.cancelDownload(key, deletePartialFile = true) },
                     secondaryLabel = "Fechar"
@@ -1886,6 +1896,7 @@ class MainActivity : Activity() {
                     message = details,
                     primaryLabel = "Baixar CHD",
                     onPrimary = {
+                        ensureNotificationPermissionForDownloads()
                         TorrentStoreManager.startDownload(
                             context = this,
                             title = item.title,
@@ -1896,6 +1907,7 @@ class MainActivity : Activity() {
                             sourceUrl = item.sourceUrl,
                             isHttpDirect = item.isHttpDirect,
                             romDetailUrl = item.romDetailUrl,
+                            coverUrl = item.coverUrl,
                             cachedTorrentBytes = storeCachedTorrentBytes
                         )
                         XmbToast.show(this, "Download iniciado: ${item.title}", Xmb.ICON_GAMES)
@@ -1903,6 +1915,27 @@ class MainActivity : Activity() {
                     secondaryLabel = "Cancelar"
                 )
             }
+        }
+    }
+
+    private fun ensureNotificationPermissionForDownloads() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_POST_NOTIFICATIONS)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_POST_NOTIFICATIONS &&
+            grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        ) {
+            TorrentStoreManager.refreshNotifications()
         }
     }
 

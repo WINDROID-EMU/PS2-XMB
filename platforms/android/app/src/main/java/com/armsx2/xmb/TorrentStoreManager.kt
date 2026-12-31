@@ -1,6 +1,14 @@
 package com.armsx2.xmb
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import org.libtorrent4j.Priority
@@ -48,6 +56,7 @@ object TorrentStoreManager {
         val sourceUrl: String,
         val isHttpDirect: Boolean,
         val romDetailUrl: String? = null,
+        val coverUrl: String? = null,
         val saveDir: File,
         @Volatile var state: DownloadState = DownloadState.QUEUED,
         @Volatile var downloadedBytes: Long = 0L,
@@ -84,13 +93,33 @@ object TorrentStoreManager {
     private var monitorThread: Thread? = null
 
     private var appFilesDir: File? = null
+    @Volatile
+    private var appContext: Context? = null
+
+    private const val CHANNEL_PROGRESS = "store_downloads"
+    private const val CHANNEL_STATUS = "store_downloads_status"
+    private const val NOTIF_BASE_ID = 4000
+    private const val NOTIF_THROTTLE_MS = 600L
+
+    private val notifIds = ConcurrentHashMap<String, Int>()
+    private val nextNotifId = java.util.concurrent.atomic.AtomicInteger(NOTIF_BASE_ID)
+    private val activeNotifKeys = ConcurrentHashMap.newKeySet<String>()
+    private val erroredNotifKeys = ConcurrentHashMap.newKeySet<String>()
+    private val coverFetchRequested = ConcurrentHashMap.newKeySet<String>()
+    private const val NOTIF_COVER_SIZE_PX = 192
+    @Volatile
+    private var channelsCreated = false
+    @Volatile
+    private var lastProgressNotifMs = 0L
 
     fun init(context: Context) {
-        val dir = context.applicationContext.filesDir
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        val dir = appCtx.filesDir
         val firstInit = (appFilesDir == null)
         appFilesDir = dir
         if (firstInit) {
-            restoreSavedTasks(context.applicationContext)
+            restoreSavedTasks(appCtx)
         }
     }
 
@@ -113,6 +142,7 @@ object TorrentStoreManager {
                     put("sourceUrl", t.sourceUrl)
                     put("isHttpDirect", t.isHttpDirect)
                     put("romDetailUrl", t.romDetailUrl ?: "")
+                    put("coverUrl", t.coverUrl ?: "")
                     put("saveDir", t.saveDir.absolutePath)
                     put("downloadedBytes", t.downloadedBytes)
                 }
@@ -163,6 +193,7 @@ object TorrentStoreManager {
                     sourceUrl = sourceUrl,
                     isHttpDirect = isHttpDirect,
                     romDetailUrl = obj.optString("romDetailUrl").takeIf { it.isNotEmpty() },
+                    coverUrl = obj.optString("coverUrl").takeIf { it.isNotEmpty() },
                     saveDir = saveDir,
                     state = DownloadState.PAUSED,
                     downloadedBytes = diskBytes.coerceAtLeast(savedDownloaded)
@@ -272,6 +303,7 @@ object TorrentStoreManager {
         sourceUrl: String,
         isHttpDirect: Boolean,
         romDetailUrl: String? = null,
+        coverUrl: String? = null,
         cachedTorrentBytes: ByteArray? = null
     ): DownloadTask {
         val key = taskKey(sourceUrl, fileIndex, fileName)
@@ -297,6 +329,7 @@ object TorrentStoreManager {
             sourceUrl = sourceUrl,
             isHttpDirect = isHttpDirect,
             romDetailUrl = romDetailUrl,
+            coverUrl = coverUrl,
             saveDir = saveDir,
             state = if (isHttpDirect) DownloadState.DOWNLOADING else DownloadState.FETCHING_METADATA
         )
@@ -402,8 +435,9 @@ object TorrentStoreManager {
             } catch (_: Throwable) {
             }
         }
+        cancelProgressNotification(key)
         saveTasksToDisk()
-        notifyUpdated()
+        notifyUpdated(forceNotification = true)
     }
 
     private fun runTorrentDownload(context: Context, task: DownloadTask) {
@@ -924,8 +958,13 @@ object TorrentStoreManager {
         }
     }
 
-    private fun notifyUpdated() {
+    fun refreshNotifications() {
+        updateDownloadNotifications(force = true)
+    }
+
+    private fun notifyUpdated(forceNotification: Boolean = false) {
         saveTasksToDisk()
+        updateDownloadNotifications(force = forceNotification)
         mainHandler.post {
             val snapshot = synchronized(listeners) { listeners.toList() }
             snapshot.forEach { it.onDownloadsUpdated() }
@@ -933,9 +972,202 @@ object TorrentStoreManager {
     }
 
     private fun notifyCompleted(task: DownloadTask) {
+        postCompletionNotification(task)
         mainHandler.post {
             val snapshot = synchronized(listeners) { listeners.toList() }
             snapshot.forEach { it.onDownloadCompleted(task) }
+        }
+    }
+
+    private fun notificationIdFor(key: String): Int =
+        notifIds.computeIfAbsent(key) { nextNotifId.getAndIncrement() }
+
+    private fun canPostNotifications(ctx: Context): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun getNotificationManager(ctx: Context): NotificationManager? {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return null
+        if (!channelsCreated) {
+            val progressChannel = NotificationChannel(
+                CHANNEL_PROGRESS,
+                "Downloads de jogos",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Progresso dos downloads de jogos da Store"
+                setShowBadge(false)
+            }
+            val statusChannel = NotificationChannel(
+                CHANNEL_STATUS,
+                "Status dos downloads",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Avisos de conclusão ou falha no download"
+            }
+            nm.createNotificationChannel(progressChannel)
+            nm.createNotificationChannel(statusChannel)
+            channelsCreated = true
+        }
+        return nm
+    }
+
+    private fun openStorePendingIntent(ctx: Context): PendingIntent {
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            ctx,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun cancelProgressNotification(key: String) {
+        val ctx = appContext ?: return
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val id = notifIds[key] ?: return
+        activeNotifKeys.remove(key)
+        nm.cancel(id)
+    }
+
+    private fun updateDownloadNotifications(force: Boolean) {
+        val ctx = appContext ?: return
+        if (!canPostNotifications(ctx)) return
+        val nm = getNotificationManager(ctx) ?: return
+
+        val currentTasks = tasks.values.toList()
+        val currentActiveKeys = HashSet<String>()
+        var hasStateTransition = false
+
+        for (task in currentTasks) {
+            val isActive = task.state == DownloadState.QUEUED ||
+                task.state == DownloadState.FETCHING_METADATA ||
+                task.state == DownloadState.DOWNLOADING
+            if (isActive) {
+                currentActiveKeys.add(task.key)
+                if (task.key !in activeNotifKeys) hasStateTransition = true
+                erroredNotifKeys.remove(task.key)
+            } else if (task.key in activeNotifKeys) {
+                hasStateTransition = true
+            }
+        }
+
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && !hasStateTransition && (now - lastProgressNotifMs) < NOTIF_THROTTLE_MS) {
+            return
+        }
+        lastProgressNotifMs = now
+
+        // Cancel progress notifications for tasks that are no longer active (paused, completed, errored, or removed).
+        for (oldKey in activeNotifKeys.toList()) {
+            if (oldKey !in currentActiveKeys) {
+                activeNotifKeys.remove(oldKey)
+                notifIds[oldKey]?.let { nm.cancel(it) }
+            }
+        }
+
+        val contentIntent = openStorePendingIntent(ctx)
+
+        for (task in currentTasks) {
+            if (task.key in currentActiveKeys) {
+                activeNotifKeys.add(task.key)
+                val id = notificationIdFor(task.key)
+                val builder = Notification.Builder(ctx, CHANNEL_PROGRESS)
+                    .setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setContentTitle(task.title)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(contentIntent)
+                resolveNotificationCover(ctx, task)?.let { builder.setLargeIcon(it) }
+
+                when (task.state) {
+                    DownloadState.QUEUED -> {
+                        builder.setContentText("Na fila para baixar...")
+                            .setProgress(0, 0, true)
+                    }
+                    DownloadState.FETCHING_METADATA -> {
+                        builder.setContentText("Obtendo metadados...")
+                            .setProgress(0, 0, true)
+                    }
+                    DownloadState.DOWNLOADING -> {
+                        if (task.isExtracting) {
+                            builder.setContentText("Extraindo arquivo...")
+                                .setProgress(0, 0, true)
+                        } else {
+                            val pct = (task.progress * 100f).toInt().coerceIn(0, 100)
+                            val speedText = formatRate(task.downloadRateBytesPerSec)
+                            builder.setContentText("Baixando $pct% • $speedText")
+                                .setProgress(100, pct, task.totalBytes <= 0L)
+                            if (task.totalBytes > 0L) {
+                                builder.setSubText(
+                                    "${StoreCatalog.formatSize(task.downloadedBytes)} / ${StoreCatalog.formatSize(task.totalBytes)}"
+                                )
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+                nm.notify(id, builder.build())
+            } else if (task.state == DownloadState.ERROR && erroredNotifKeys.add(task.key)) {
+                val id = notificationIdFor(task.key) + 10000
+                val notif = Notification.Builder(ctx, CHANNEL_STATUS)
+                    .setSmallIcon(android.R.drawable.stat_notify_error)
+                    .setContentTitle(task.title)
+                    .setContentText(task.errorMessage ?: "Falha no download")
+                    .setAutoCancel(true)
+                    .setContentIntent(contentIntent)
+                    .apply { resolveNotificationCover(ctx, task)?.let { setLargeIcon(it) } }
+                    .build()
+                nm.notify(id, notif)
+            }
+        }
+    }
+
+    private fun postCompletionNotification(task: DownloadTask) {
+        val ctx = appContext ?: return
+        if (!canPostNotifications(ctx)) return
+        val nm = getNotificationManager(ctx) ?: return
+
+        val progressId = notifIds[task.key]
+        if (progressId != null) {
+            activeNotifKeys.remove(task.key)
+            nm.cancel(progressId)
+        }
+        val doneId = notificationIdFor(task.key) + 10000
+        val notif = Notification.Builder(ctx, CHANNEL_STATUS)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(task.title)
+            .setContentText("Download concluído")
+            .setAutoCancel(true)
+            .setContentIntent(openStorePendingIntent(ctx))
+            .apply { resolveNotificationCover(ctx, task)?.let { setLargeIcon(it) } }
+            .build()
+        nm.notify(doneId, notif)
+    }
+
+    private fun resolveNotificationCover(ctx: Context, task: DownloadTask): android.graphics.Bitmap? {
+        val url = task.coverUrl?.takeIf { it.isNotEmpty() } ?: return null
+        val cached = XmbCovers.cachedBitmap(url, NOTIF_COVER_SIZE_PX)
+        if (cached != null) return cached
+        if (coverFetchRequested.add(task.key)) {
+            XmbCovers.loadBitmapAsync(ctx, url, NOTIF_COVER_SIZE_PX) {
+                if (task.state == DownloadState.COMPLETED) {
+                    postCompletionNotification(task)
+                } else {
+                    updateDownloadNotifications(force = true)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun formatRate(bytesPerSec: Long): String {
+        val kb = bytesPerSec / 1024L
+        return if (kb >= 1024L) {
+            String.format(java.util.Locale.US, "%.1f MB/s", kb / 1024.0)
+        } else {
+            "$kb KB/s"
         }
     }
 }

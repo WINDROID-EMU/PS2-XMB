@@ -45,6 +45,41 @@ object XmbCovers {
     private fun storeCoversDir(context: Context): File =
         File(context.filesDir, "store_covers").apply { if (!exists()) mkdirs() }
 
+    /** Returns an already-cached bitmap for [path] at [sizePx], or null if not yet loaded. */
+    fun cachedBitmap(path: String?, sizePx: Int): Bitmap? {
+        if (path.isNullOrEmpty()) return null
+        return cache.get("$path@$sizePx")
+    }
+
+    /** Loads [path] (local file or https:// URL) in the background and invokes [onLoaded] on main thread. */
+    fun loadBitmapAsync(context: Context, path: String?, sizePx: Int, onLoaded: (Bitmap) -> Unit) {
+        if (path.isNullOrEmpty()) return
+        val key = "$path@$sizePx"
+        cache.get(key)?.let {
+            onLoaded(it)
+            return
+        }
+        val isRemote = path.startsWith("http://", ignoreCase = true) ||
+            path.startsWith("https://", ignoreCase = true)
+        if (isRemote && failedRemoteUrls.containsKey(path)) return
+
+        val appContext = context.applicationContext
+        val task = Runnable {
+            val bitmap = if (isRemote) decodeRemote(appContext, path, sizePx) else decode(path, sizePx)
+            if (bitmap != null) {
+                cache.put(key, bitmap)
+                mainHandler.post { onLoaded(bitmap) }
+            } else if (isRemote) {
+                failedRemoteUrls[path] = true
+            }
+        }
+        if (isRemote) {
+            remoteExecutor.execute(task)
+        } else {
+            Thread(task).start()
+        }
+    }
+
     /** Decodes [path] (local file or https:// URL) in the background and paints it into [view]. */
     fun loadInto(view: Ps1CoverView, path: String?, sizePx: Int) {
         if (path.isNullOrEmpty())
