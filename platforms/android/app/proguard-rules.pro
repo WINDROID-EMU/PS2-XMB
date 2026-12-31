@@ -46,3 +46,10 @@
 # DiscordNative's methods are bound by JNI name from libarmsx2_discord.so. R8 cannot see either
 # link, and stripping or renaming them fails at runtime rather than at build time.
 -keep class com.armsx2.discord.** { *; }
+
+# libtorrent4j native JNI resolves SWIG director callbacks and bridge classes by exact name
+# (e.g. libtorrent_jni.SwigDirector_alert_notify_callback_on_alert) during swig_module_init().
+# R8 cannot see those native lookups and would otherwise strip/rename them, causing
+# NoSuchMethodError on static init.
+-keep class org.libtorrent4j.** { *; }
+-dontwarn org.libtorrent4j.**

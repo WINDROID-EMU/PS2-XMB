@@ -137,6 +137,25 @@ val armsx2DiscordSdkDir: String? =
     (System.getenv("DISCORD_SDK_DIR") ?: providers.gradleProperty("DISCORD_SDK_DIR").orNull)
         ?.takeIf { File(it, "include/discordpp.h").isFile }
 
+val armsx2DefaultVersionCode: Provider<Int> = providers.gradleProperty("armsx2.versionCode")
+    .map { it.toInt() }
+    .orElse(
+        providers.provider {
+            val repoRoot = rootDir.resolve("../..").canonicalFile
+            val count = if (repoRoot.resolve(".git").exists()) {
+                runCatching {
+                    providers.exec {
+                        commandLine("git", "-C", repoRoot.path, "rev-list", "--count", "HEAD")
+                        isIgnoreExitValue = true
+                    }.standardOutput.asText.get().trim().toIntOrNull()
+                }.getOrNull()
+            } else {
+                null
+            }
+            if (count != null && count > 0) 10000 + count else 10000
+        }
+    )
+
 android {
     namespace = "com.armsx2"
     compileSdk = 37
@@ -147,7 +166,7 @@ android {
         manifestPlaceholders["appLabel"] = armsx2AppLabel.get()
         minSdk = armsx2MinSdk.get().toInt()
         targetSdk = 37
-        versionCode = providers.gradleProperty("armsx2.versionCode").orNull?.toInt() ?: 1088
+        versionCode = armsx2DefaultVersionCode.get()
         versionName = providers.gradleProperty("armsx2.versionName").orNull ?: "2.6.1"
         // Which release stream this APK came from: "stable" or "nightly". Read by the in-app
         // updater instead of inferring it from versionCode magnitude.
@@ -248,6 +267,9 @@ android {
             }
         }
         debug {
+            if (rootProject.file("signing/ci-debug.keystore").isFile) {
+                signingConfig = signingConfigs.getByName("ciFallback")
+            }
             // Keep PCSX2_DEBUG/VIXL_DEBUG defines (via CMAKE_BUILD_TYPE=Debug)
             // but compile at -O3 to match release's
             // codegen. -O0 was exposing a JIT-adjacent crash in MGS2 that
